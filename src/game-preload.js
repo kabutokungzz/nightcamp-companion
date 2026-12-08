@@ -6,10 +6,7 @@
 // spoofed: the flag is the game's user preference, read in js/mobile.js.
 try {
   const arg = process.argv.find((a) => a.startsWith("--nc-mobile="));
-  if (arg) {
-    const on = arg.split("=")[1] === "1";
-    localStorage.setItem("nightcamp.touch.v1", on ? "on" : "auto");
-  }
+  if (arg && arg.split("=")[1] === "1") localStorage.setItem("nightcamp.touch.v1", "on");
 } catch {
   /* storage blocked before the origin is ready: the manager's toggle writes + reloads instead */
 }

@@ -230,7 +230,9 @@ function createSlot(n, { focus = false } = {}) {
       nodeIntegration: false,
       sandbox: false,
       spellcheck: false,
-      backgroundThrottling: true,
+      // keep the game's timers at full speed when the screen is parked: keeprun.js steps the
+      // world without drawing and the server's device check / AFK ping must still be answered
+      backgroundThrottling: false,
     },
   });
 
@@ -238,6 +240,8 @@ function createSlot(n, { focus = false } = {}) {
   slots.set(n, s);
   st.open = true;
   saveState();
+
+  win.on("page-title-updated", (e) => e.preventDefault()); // the window stays "Night Camp — ช่อง N"
 
   win.on("ready-to-show", () => {
     if (!s.parked) win.show();
@@ -336,7 +340,7 @@ async function setMobile(n, on) {
   if (s && s.win && !s.win.isDestroyed()) {
     try {
       await s.win.webContents.executeJavaScript(
-        `try { localStorage.setItem("nightcamp.touch.v1", ${on ? '"on"' : '"auto"'}); } catch (e) {}`, false);
+        `try { localStorage.setItem("nightcamp.touch.v1", ${on ? '"on"' : '"off"'}); } catch (e) {}`, false);
     } catch (e) { warn("slot.mobile.write.failed", { slot: n, error: String(e && e.message) }); }
     s.mobile = !!on;
     s.status = { kind: "loading" };
@@ -447,6 +451,12 @@ if (!gotLock) {
     for (const n of wantOpen) createSlot(n);
 
     pollTimer = setInterval(() => { for (const s of slots.values()) probeSlot(s); }, POLL_MS);
+
+    if (process.env.NC_SMOKE) {
+      const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+      require("./dev-smoke")({ slots, setMobile, parkSlot, log, wait })
+        .catch((e) => logErr("smoke.failed", { error: String(e && e.message) }));
+    }
   });
 
   app.on("window-all-closed", () => { /* the manager owns the app; its close quits */ });
