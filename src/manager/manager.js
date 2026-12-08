@@ -36,6 +36,7 @@ function headBadge(slot) {
   const kind = kindOf(slot);
   const st = slot.status || {};
   if (kind === "game") {
+    if (st.psave) return { t: "พักจอ · จอมืด", c: "warn" };
     if (st.online === false) return { t: "ออฟไลน์", c: "bad" };
     if (st.badgeBad) return { t: "เชื่อมต่อไม่ดี", c: "warn" };
     return { t: "ออนไลน์", c: "good" };
@@ -106,7 +107,7 @@ function chipsHTML(h) {
 function sigOf(slot) {
   const st = slot.status || {};
   return [slot.open, slot.parked, slot.mobile, st.kind, st.account, st.hero && st.hero.name, st.hero && st.hero.lv,
-    st.online, st.badgeBad, st.badge, st.map, st.error].join("|");
+    st.online, st.badgeBad, st.badge, st.map, st.error, st.psave, st.mobileOn].join("|");
 }
 
 function bodyHTML(slot) {
@@ -152,9 +153,13 @@ function bodyHTML(slot) {
 
 function cardHTML(slot) {
   const kind = kindOf(slot);
+  const st = slot.status || {};
   const hb = headBadge(slot);
-  const dot = kind === "game" ? (slot.status && slot.status.online === false ? "bad" : "good") : hb.c;
-  const parked = slot.parked ? `<span class="badge warn">พักจอ · ยังทำงาน</span>` : "";
+  const dot = kind === "game" ? (st.online === false ? "bad" : "good") : hb.c;
+  const parked = slot.parked ? `<span class="badge warn">ซ่อนจอ · ยังทำงาน</span>` : "";
+  const psave = !!st.psave;
+  const canPsave = kind === "game" && !!slot.mobile && !!st.mobileOn;
+  const psaveTitle = canPsave || psave ? "โหมดประหยัดพลังงานของเกม (จอมืด · AUTO ยังทำงาน)" : "ต้องเปิด 'มือถือ' ก่อน เกมจึงให้ใช้โหมดนี้";
   return `<article class="card" data-n="${slot.n}">
     <header>
       <span class="dot ${dot}"></span>
@@ -167,7 +172,8 @@ function cardHTML(slot) {
     <div class="body">${bodyHTML(slot)}</div>
     <footer>
       <button class="btn grow" data-act="focus" ${slot.open ? "" : "disabled"}>โฟกัส</button>
-      <button class="btn ${slot.parked ? "primary" : ""}" data-act="park" ${slot.open ? "" : "disabled"}>${slot.parked ? "ปลุก" : "พักจอ"}</button>
+      <button class="btn ${psave ? "primary" : ""}" data-act="psave" title="${esc(psaveTitle)}" ${(canPsave || psave) ? "" : "disabled"}>${psave ? "ปลุก" : "พักจอ"}</button>
+      <button class="btn ${slot.parked ? "primary" : ""}" data-act="park" title="ซ่อนหน้าต่างนี้ (เกมหยุดวาด แต่ยังทำงาน)" ${slot.open ? "" : "disabled"}>${slot.parked ? "แสดง" : "ซ่อน"}</button>
       <button class="btn" data-act="reload" ${slot.open ? "" : "disabled"}>รีโหลด</button>
       <button class="btn danger" data-act="close" ${slot.open ? "" : "disabled"}>ปิด</button>
     </footer>
@@ -232,7 +238,8 @@ document.addEventListener("click", (e) => {
   const nc = window.nc;
   if (act === "open") apply(nc.open(n));
   else if (act === "focus") apply(nc.focus(n));
-  else if (act === "park") apply(nc.park(n, !card.querySelector('[data-act="park"]').textContent.includes("ปลุก")));
+  else if (act === "park") apply(nc.park(n, card.querySelector('[data-act="park"]').textContent.includes("ซ่อน")));
+  else if (act === "psave") apply(nc.psave(n, card.querySelector('[data-act="psave"]').textContent.includes("พักจอ")));
   else if (act === "reload") apply(nc.reload(n));
   else if (act === "close") apply(nc.close(n));
   else if (act === "mobile") apply(nc.mobile(n, !(card.querySelector('[data-act="mobile"]').textContent.includes("เปิด"))));

@@ -117,6 +117,8 @@ const PROBE_JS = `(() => {
     out.badgeBad = badge.classList.contains("bad") || badge.classList.contains("wait");
   }
   out.online = out.net === "online";
+  out.mobileOn = !!(NC && NC.Mobile && NC.Mobile.on);
+  out.psave = !!(NC && NC.PowerSave && NC.PowerSave.on);
   const abs = (u) => { try { return u ? new URL(String(u), document.baseURI).href : ""; } catch (e) { return ""; } };
   if (out.online && !out.lobby && !out.login && !out.intro && p && NC.HudView && typeof NC.HudView.hero === "function") {
     try {
@@ -182,12 +184,13 @@ function deriveStatus(r) {
     return {
       kind: "game", account: r.account, hero: r.hero, map: r.map || "",
       net: r.net, online: r.online, badge: r.badge, badgeBad: r.badgeBad, href: r.href,
+      mobileOn: r.mobileOn, psave: r.psave,
     };
   }
   if (r.login) return { kind: "login", account: r.account, href: r.href };
   if (r.lobby) return { kind: "lobby", account: r.account, href: r.href };
   if (r.intro) return { kind: "intro", account: r.account, href: r.href };
-  if (r.inHud && r.online) return { kind: "game", account: r.account, href: r.href, net: r.net, online: r.online, badge: r.badge, badgeBad: r.badgeBad };
+  if (r.inHud && r.online) return { kind: "game", account: r.account, href: r.href, net: r.net, online: r.online, badge: r.badge, badgeBad: r.badgeBad, mobileOn: r.mobileOn, psave: r.psave };
   return { kind: "loading", account: r.account, href: r.href };
 }
 
@@ -219,7 +222,9 @@ function setStatus(s, next) {
     || (!next.hero && prev.hero)
     || prev.account !== next.account
     || prev.online !== next.online
-    || prev.badgeBad !== next.badgeBad;
+    || prev.badgeBad !== next.badgeBad
+    || prev.psave !== next.psave
+    || prev.mobileOn !== next.mobileOn;
   s.status = next;
   if (changed) {
     if (next.kind === "game" && next.hero) {
@@ -382,14 +387,41 @@ async function setMobile(n, on) {
   const s = slots.get(n);
   if (s && s.win && !s.win.isDestroyed()) {
     try {
-      await s.win.webContents.executeJavaScript(
-        `try { localStorage.setItem("nightcamp.touch.v1", ${on ? '"on"' : '"off"'}); } catch (e) {}`, false);
+      // the game's own switch (js/mobile.js NC.Mobile.set): live, no reload; it also keeps nightcamp.touch.v1
+      const live = await s.win.webContents.executeJavaScript(
+        `(() => {
+          const M = window.NC && NC.Mobile;
+          if (M && M.set) { M.set(${on ? '"on"' : '"off"'}); return !!M.on; }
+          try { localStorage.setItem("nightcamp.touch.v1", ${on ? '"on"' : '"off"'}); } catch (e) {}
+          return null;
+        })()`, false);
+      log("slot.mobile.live", { slot: n, on: !!on, result: live });
     } catch (e) { warn("slot.mobile.write.failed", { slot: n, error: String(e && e.message) }); }
     s.mobile = !!on;
-    s.status = { kind: "loading" };
-    s.win.webContents.reload();
   }
   broadcast();
+}
+
+// the game's own "พักจอ" (js/powersave.js NC.PowerSave): a black screen, drawing stops,
+// keeprun still steps the world and AUTO, the server never hears of it. Mobile HUD only.
+async function setPowerSave(n, on) {
+  const s = slots.get(n);
+  if (!s || !s.win || s.win.isDestroyed()) return { ok: false, why: "closed" };
+  try {
+    const r = await s.win.webContents.executeJavaScript(
+      `(() => {
+        const P = window.NC && NC.PowerSave;
+        if (!P) return "unsupported";
+        if (${on ? "true" : "false"}) return P.enter();
+        return P.exit();
+      })()`, true);
+    log("slot.psave", { slot: n, on: !!on, result: r });
+    broadcast();
+    return { ok: !!r, result: r };
+  } catch (e) {
+    warn("slot.psave.failed", { slot: n, error: String(e && e.message) });
+    return { ok: false, why: String(e && e.message) };
+  }
 }
 
 function snapshot() {
@@ -418,8 +450,10 @@ function fixture(list) {
   if (!first) return;
   first.open = true;
   first.parked = false;
+  first.mobile = true;
   first.status = {
     kind: "game", account: "demo@nightcamp.app", map: "ค่ายกลางป่า", online: true, badgeBad: false, badge: "",
+    mobileOn: true, psave: false,
     hero: {
       name: "Apophis", job: "อัศวิน", lv: 86, jobLv: 40, hp: 12345, maxHp: 14320, sp: 800, maxSp: 900,
       hpPct: 86.2, spPct: 88.9, xpPct: 55.7, xpText: "55.73%", jxpText: "12.4%", coins: "1,234,567",
@@ -518,6 +552,7 @@ if (!gotLock) {
     ipcMain.handle("nc:slot/reload", (_e, n) => { if (validSlot(n)) reloadSlot(n); return snapshot(); });
     ipcMain.handle("nc:slot/close", (_e, n) => { if (validSlot(n)) closeSlot(n); return snapshot(); });
     ipcMain.handle("nc:slot/mobile", async (_e, n, on) => { if (validSlot(n)) await setMobile(n, !!on); return snapshot(); });
+    ipcMain.handle("nc:slot/psave", async (_e, n, on) => { if (validSlot(n)) await setPowerSave(n, !!on); return snapshot(); });
     ipcMain.handle("nc:logs", () => { shell.openPath(logDir); return true; });
     ipcMain.handle("nc:quit", () => { quitting = true; app.quit(); return true; });
 

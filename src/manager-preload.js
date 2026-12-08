@@ -10,6 +10,7 @@ contextBridge.exposeInMainWorld("nc", {
   reload: (n) => ipcRenderer.invoke("nc:slot/reload", n),
   close: (n) => ipcRenderer.invoke("nc:slot/close", n),
   mobile: (n, on) => ipcRenderer.invoke("nc:slot/mobile", n, on),
+  psave: (n, on) => ipcRenderer.invoke("nc:slot/psave", n, on),
   openLogs: () => ipcRenderer.invoke("nc:logs"),
   quit: () => ipcRenderer.invoke("nc:quit"),
   onUpdate: (cb) => {
