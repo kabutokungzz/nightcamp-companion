@@ -117,7 +117,7 @@ const PROBE_JS = `(() => {
     out.badgeBad = badge.classList.contains("bad") || badge.classList.contains("wait");
   }
   out.online = out.net === "online";
-  const abs = (u) => { try { return u ? new URL(String(u), location.href).href : ""; } catch (e) { return ""; } };
+  const abs = (u) => { try { return u ? new URL(String(u), document.baseURI).href : ""; } catch (e) { return ""; } };
   if (out.online && !out.lobby && !out.login && !out.intro && p && NC.HudView && typeof NC.HudView.hero === "function") {
     try {
       const h = NC.HudView.hero(p);
