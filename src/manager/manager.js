@@ -32,6 +32,11 @@ function fmtMB(mb) {
   return v >= 1024 ? (v / 1024).toFixed(1) + " GB" : Math.round(v) + " MB";
 }
 
+function segHTML(mode) {
+  const items = [["auto", "อัตโนมัติ"], ["high", "สูง"], ["mid", "กลาง"], ["low", "ต่ำ"]];
+  return items.map(([v, t]) => `<button class="segbtn${mode === v ? " on" : ""}" data-act="gfx" data-mode="${v}">${t}</button>`).join("");
+}
+
 function kindOf(slot) {
   if (slot.asleep) return "asleep";
   if (!slot.open) return "closed";
@@ -114,7 +119,7 @@ function chipsHTML(h, memMB) {
 function sigOf(slot) {
   const st = slot.status || {};
   return [slot.open, slot.parked, slot.mobile, slot.asleep, st.kind, st.account, st.hero && st.hero.name, st.hero && st.hero.lv,
-    st.online, st.badgeBad, st.badge, st.map, st.error, st.psave, st.mobileOn].join("|");
+    st.online, st.badgeBad, st.badge, st.map, st.error, st.psave, st.mobileOn, st.gfx].join("|");
 }
 
 function bodyHTML(slot) {
@@ -138,7 +143,7 @@ function bodyHTML(slot) {
   if (kind === "lobby") {
     return `<div class="who"><b>${esc(st.account || "ล็อบบี้")}</b></div>
       <div class="kv"><span>สถานะ</span><b>เลือกตัวละคร / เข้าเล่น</b></div>
-      <div class="kv"><span>ช่อง</span><b>ช่อง ${slot.n}</b></div>`;
+      <div class="rowline"><span class="hud-label">บัญชี</span><span class="spacer"></span><button class="btn tiny ghost" data-act="logout">ลืมบัญชี</button></div>`;
   }
   if (kind === "error") {
     return `<div class="empty"><p>หน้าจอมีปัญหา</p><button class="btn" data-act="reload">รีโหลดจอ</button></div>`;
@@ -147,6 +152,7 @@ function bodyHTML(slot) {
     return `<div class="who"><b>${esc(hero.name)}</b><span>Lv ${esc(hero.lv)} · ${esc(hero.job)}</span></div>
       <div class="kv"><span>บัญชี</span><b>${esc(st.account || "—")}</b></div>
       <div class="kv"><span>แผนที่</span><b>${esc(st.map || "—")}</b></div>
+      <div class="rowline"><span class="hud-label">ภาพ</span><div class="seg">${segHTML(st.gfx)}</div><span class="spacer"></span><button class="btn tiny ghost" data-act="logout" title="ออกจากระบบของช่องนี้ เพื่อสลับบัญชี">ลืมบัญชี</button></div>
       <div class="bars">
         ${bar("hp", hero.hpPct, `${fmt(hero.hp)} / ${fmt(hero.maxHp)}`)}
         ${bar("sp", hero.spPct, `${fmt(hero.sp)} / ${fmt(hero.maxSp)}`)}
@@ -262,6 +268,8 @@ document.addEventListener("click", (e) => {
   else if (act === "sleep") apply(nc.sleep(n));
   else if (act === "wake") apply(nc.wake(n));
   else if (act === "psave") apply(nc.psave(n, card.querySelector('[data-act="psave"]').textContent.includes("พักจอ")));
+  else if (act === "gfx") apply(nc.gfx(n, btn.dataset.mode));
+  else if (act === "logout") { if (confirm("ลืมบัญชีของช่องนี้? ต้องล็อกอินใหม่เพื่อเปลี่ยนบัญชี")) apply(nc.logout(n)); }
   else if (act === "reload") apply(nc.reload(n));
   else if (act === "close") apply(nc.close(n));
   else if (act === "mobile") apply(nc.mobile(n, !(card.querySelector('[data-act="mobile"]').textContent.includes("เปิด"))));

@@ -131,6 +131,18 @@ body { display: grid; grid-template-rows: auto 1fr auto; height: 100%; min-heigh
 .hud-row { display: flex; align-items: center; gap: 8px; min-height: 36px; }
 .hud-label { width: 32px; flex: none; font-size: 11px; color: var(--dim); }
 .hud .none { font-size: 11.5px; color: var(--dim); }
+
+.rowline { display: flex; align-items: center; gap: 8px; min-height: 26px; }
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 9px; overflow: hidden; background: rgba(15, 13, 26, .4); }
+.segbtn {
+  appearance: none; border: 0; border-right: 1px solid var(--line);
+  background: transparent; color: var(--dim); font: inherit; font-size: 11.5px;
+  padding: 4px 9px; cursor: pointer;
+}
+.segbtn:last-child { border-right: 0; }
+.segbtn:hover { background: rgba(167, 139, 250, .12); color: var(--ink); }
+.segbtn.on { background: rgba(167, 139, 250, .24); color: #e9e4ff; }
+.btn.tiny { padding: 3px 8px; font-size: 11.5px; border-radius: 8px; }
 .icons { display: flex; flex-wrap: wrap; gap: 4px; }
 .ico {
   position: relative; width: 34px; height: 34px; flex: none;

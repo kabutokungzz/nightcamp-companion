@@ -121,6 +121,7 @@ const PROBE_JS = `(() => {
   out.online = out.net === "online";
   out.mobileOn = !!(NC && NC.Mobile && NC.Mobile.on);
   out.psave = !!(NC && NC.PowerSave && NC.PowerSave.on);
+  out.gfx = (NC && NC.Gfx && NC.Gfx.S && NC.Gfx.S.mode) || "";
   const abs = (u) => { try { return u ? new URL(String(u), document.baseURI).href : ""; } catch (e) { return ""; } };
   if (out.online && !out.lobby && !out.login && !out.intro && p && NC.HudView && typeof NC.HudView.hero === "function") {
     try {
@@ -195,13 +196,13 @@ function deriveStatus(r) {
     return {
       kind: "game", account: r.account, hero: r.hero, map: r.map || "",
       net: r.net, online: r.online, badge: r.badge, badgeBad: r.badgeBad, href: r.href,
-      mobileOn: r.mobileOn, psave: r.psave,
+      mobileOn: r.mobileOn, psave: r.psave, gfx: r.gfx,
     };
   }
   if (r.login) return { kind: "login", account: r.account, href: r.href };
   if (r.lobby) return { kind: "lobby", account: r.account, href: r.href };
   if (r.intro) return { kind: "intro", account: r.account, href: r.href };
-  if (r.inHud && r.online) return { kind: "game", account: r.account, href: r.href, net: r.net, online: r.online, badge: r.badge, badgeBad: r.badgeBad, mobileOn: r.mobileOn, psave: r.psave };
+  if (r.inHud && r.online) return { kind: "game", account: r.account, href: r.href, net: r.net, online: r.online, badge: r.badge, badgeBad: r.badgeBad, mobileOn: r.mobileOn, psave: r.psave, gfx: r.gfx };
   return { kind: "loading", account: r.account, href: r.href };
 }
 
@@ -235,7 +236,8 @@ function setStatus(s, next) {
     || prev.online !== next.online
     || prev.badgeBad !== next.badgeBad
     || prev.psave !== next.psave
-    || prev.mobileOn !== next.mobileOn;
+    || prev.mobileOn !== next.mobileOn
+    || prev.gfx !== next.gfx;
   s.status = next;
   if (changed) {
     if (next.kind === "game" && next.hero) {
@@ -473,6 +475,46 @@ async function setPowerSave(n, on) {
   }
 }
 
+// the game's own quality preset (ESC > ตั้งค่า > คุณภาพภาพ): auto / high / mid / low
+async function setGfx(n, mode) {
+  const modes = ["auto", "high", "mid", "low"];
+  if (!modes.includes(mode)) return;
+  const s = slots.get(n);
+  if (!s || !s.win || s.win.isDestroyed()) return;
+  try {
+    const r = await s.win.webContents.executeJavaScript(
+      `(() => {
+        const G = window.NC && NC.Gfx;
+        if (!G || !G.set) return "unsupported";
+        G.set("mode", ${JSON.stringify(mode)});
+        return (G.S && G.S.mode) || "ok";
+      })()`, true);
+    log("slot.gfx", { slot: n, mode, result: r });
+  } catch (e) { warn("slot.gfx.failed", { slot: n, error: String(e && e.message) }); }
+  broadcast();
+}
+
+// "ลืมบัญชี": the game's own sign-out (online/conn.js O.logout) — the saved way in
+// is dropped and the sign-in form comes back, ready for another account.
+async function logoutSlot(n) {
+  const s = slots.get(n);
+  if (!s || !s.win || s.win.isDestroyed()) return { ok: false };
+  try {
+    const r = await s.win.webContents.executeJavaScript(
+      `(async () => {
+        const O = window.NC && NC.Online;
+        if (!O || !O.logout) return "unsupported";
+        try { await O.logout(); return "ok"; } catch (e) { return "fail: " + (e && e.message); }
+      })()`, true);
+    log("slot.logout", { slot: n, result: r });
+    broadcast();
+    return { ok: r === "ok", result: r };
+  } catch (e) {
+    warn("slot.logout.failed", { slot: n, error: String(e && e.message) });
+    return { ok: false, why: String(e && e.message) };
+  }
+}
+
 function snapshot() {
   const list = [];
   const mem = new Map();
@@ -517,7 +559,7 @@ function fixture(list) {
   first.memMB = 1218;
   first.status = {
     kind: "game", account: "demo@nightcamp.app", map: "ค่ายกลางป่า", online: true, badgeBad: false, badge: "",
-    mobileOn: true, psave: false,
+    mobileOn: true, psave: false, gfx: "mid",
     hero: {
       name: "Apophis", job: "อัศวิน", lv: 86, jobLv: 40, hp: 12345, maxHp: 14320, sp: 800, maxSp: 900,
       hpPct: 86.2, spPct: 88.9, xpPct: 55.7, xpText: "55.73%", jxpText: "12.4%", coins: "1,234,567",
@@ -625,6 +667,8 @@ if (!gotLock) {
     ipcMain.handle("nc:slot/psave", async (_e, n, on) => { if (validSlot(n)) await setPowerSave(n, !!on); return snapshot(); });
     ipcMain.handle("nc:slot/sleep", (_e, n) => { if (validSlot(n)) sleepSlot(n); return snapshot(); });
     ipcMain.handle("nc:slot/wake", (_e, n) => { if (validSlot(n)) wakeSlot(n); return snapshot(); });
+    ipcMain.handle("nc:slot/gfx", async (_e, n, mode) => { if (validSlot(n)) await setGfx(n, String(mode || "")); return snapshot(); });
+    ipcMain.handle("nc:slot/logout", async (_e, n) => { if (validSlot(n)) await logoutSlot(n); return snapshot(); });
     ipcMain.handle("nc:logs", () => { shell.openPath(logDir); return true; });
     ipcMain.handle("nc:quit", () => { quitting = true; app.quit(); return true; });
 
