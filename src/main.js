@@ -157,7 +157,22 @@ const PROBE_JS = `(() => {
       let autoSet = null;
       try {
         const S = NC.Auto && NC.Auto.set && NC.Auto.set.sell;
-        if (S) autoSet = { on: !!S.on, fix: !!S.fix, fixAt: Math.round((S.fixAt || 0) * 100), buy: !!S.buy, red: S.red | 0, blue: S.blue | 0, atCamp: !!S.atCamp };
+        const A = NC.Auto && NC.Auto.set;
+        if (S) {
+          let party = [];
+          try {
+            const pn = NC.PartyNet;
+            if (pn && pn.others) {
+              const lead = pn.roster && pn.roster() ? pn.roster().lead : null;
+              for (const k of pn.others()) party.push({ key: String(k), name: (pn.nameOf ? pn.nameOf(k) : String(k)) || String(k), leader: lead === k });
+            }
+          } catch (e) { /* no party */ }
+          autoSet = {
+            on: !!S.on, fix: !!S.fix, fixAt: Math.round((S.fixAt || 0) * 100), buy: !!S.buy, red: S.red | 0, blue: S.blue | 0, atCamp: !!S.atCamp,
+            mode: A.mode === "support" ? "support" : "farm", supFight: !!A.supFight, supLock: A.supLock || "",
+            supportJob: !!(NC.isSupportJob && NC.isSupportJob(p.job)), party: party
+          };
+        }
       } catch (e) { /* the hero still shows */ }
       out.hero = {
         name: h.name, job: h.job, lv: h.lv, jobLv: h.jobLv,
@@ -572,6 +587,29 @@ function setSafety(n, on) {
   broadcast();
 }
 
+// AUTO's mode (farm / support / support+fight) and who the support follows
+async function setAutoCfg(n, cfg) {
+  const s = slots.get(n);
+  if (!s || !s.win || s.win.isDestroyed()) return;
+  const bits = [];
+  if (cfg.mode === "support" || cfg.mode === "farm") bits.push(`S.mode = ${JSON.stringify(cfg.mode)};`);
+  if (typeof cfg.supFight === "boolean") bits.push(`S.supFight = ${cfg.supFight ? "true" : "false"};`);
+  if (typeof cfg.supLock === "string") bits.push(`S.supLock = ${JSON.stringify(cfg.supLock.slice(0, 80))};`);
+  if (!bits.length) return;
+  try {
+    const r = await s.win.webContents.executeJavaScript(
+      `(() => {
+        const A = window.NC && NC.Auto, S = A && A.set;
+        if (!S) return "unsupported";
+        ${bits.join("\n        ")}
+        if (A.saveSet) A.saveSet();
+        return { mode: S.mode, supFight: !!S.supFight, supLock: S.supLock || "" };
+      })()`, true);
+    log("slot.autocfg", { slot: n, cfg: cfg, result: r });
+  } catch (e) { warn("slot.autocfg.failed", { slot: n, error: String(e && e.message) }); }
+  broadcast();
+}
+
 function maybeSafety(s) {
   const st = slotState(s.n);
   if (!st.safety) return;
@@ -647,7 +685,11 @@ function fixture(list) {
       name: "Apophis", job: "อัศวิน", lv: 86, jobLv: 40, hp: 12345, maxHp: 14320, sp: 800, maxSp: 900,
       hpPct: 86.2, spPct: 88.9, xpPct: 55.7, xpText: "55.73%", jxpText: "12.4%", coins: "1,234,567",
       auto: true, dead: false, sit: false, ch: "3", rtt: 41, pots: { red: 12, blue: 7 },
-      autoSet: { on: true, fix: true, fixAt: 20, buy: true, red: 50, blue: 30, atCamp: false },
+      autoSet: {
+        on: true, fix: true, fixAt: 20, buy: true, red: 50, blue: 30, atCamp: false,
+        mode: "support", supFight: true, supLock: "p2", supportJob: true,
+        party: [{ key: "p1", name: "Apophis", leader: true }, { key: "p2", name: "Mika", leader: false }],
+      },
       weight: { w: 3120, cap: 4200, pct: 74, band: 1, note: "HP/SP ไม่ฟื้นเอง" },
       dur: [{ slot: "weapon", v: 12 }, { slot: "top", v: 64 }],
       skills: icons.map(([c, k], i) => ({ k: k.toLowerCase(), name: "สกิล " + k, icon: svg(c, k), cd: i === 2 ? 4 : 0, cdText: i === 2 ? "4.2" : "", lv: "Lv" + (i + 1), empty: false, ult: i === 3 })),
@@ -757,6 +799,10 @@ if (!gotLock) {
     ipcMain.handle("nc:slot/autoset", async (_e, n) => { if (validSlot(n)) await openAutoSet(n); return snapshot(); });
     ipcMain.handle("nc:slot/auto", async (_e, n, on) => { if (validSlot(n)) await setAuto(n, !!on); return snapshot(); });
     ipcMain.handle("nc:slot/safety", (_e, n, on) => { if (validSlot(n)) setSafety(n, !!on); return snapshot(); });
+    ipcMain.handle("nc:slot/autocfg", async (_e, n, cfg) => {
+      if (validSlot(n) && cfg && typeof cfg === "object") await setAutoCfg(n, cfg);
+      return snapshot();
+    });
     ipcMain.handle("nc:logs", () => { shell.openPath(logDir); return true; });
     ipcMain.handle("nc:quit", () => { quitting = true; app.quit(); return true; });
 

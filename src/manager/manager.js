@@ -43,6 +43,21 @@ function autoSummary(a) {
   return `ซ่อม ${a.fix ? "≤" + a.fixAt + "%" : "ปิด"} · ขายของ${a.buy ? " · ซื้อ ยา " + a.red + "/" + a.blue : ""}`;
 }
 
+function autoModeHTML(a) {
+  const m = a.mode === "support" ? (a.supFight ? "sf" : "sup") : "farm";
+  const it = (v, t, dis) => `<button class="segbtn${m === v ? " on" : ""}" data-act="automode" data-mode="${v}" ${dis ? "disabled" : ""}>${t}</button>`;
+  return `<div class="seg">${it("farm", "ฟาร์ม")}${it("sup", "ซัพ", !a.supportJob)}${it("sf", "ซัพ+ตี", !a.supportJob)}</div>`;
+}
+
+function followHTML(a) {
+  const list = a.party || [];
+  const cur = a.supLock || "";
+  const opts = [`<option value=""${cur ? "" : " selected"}>อัตโนมัติ (หัวหน้า/ใกล้สุด)</option>`];
+  for (const p of list) opts.push(`<option value="${esc(p.key)}"${p.key === cur ? " selected" : ""}>${esc(p.name)}${p.leader ? " (หัวหน้า)" : ""}</option>`);
+  if (cur && !list.some((p) => p.key === cur)) opts.push(`<option value="${esc(cur)}" selected>(คนเดิม · ไม่อยู่ในปาร์ตี้)</option>`);
+  return `<select class="sel" data-act="follow" title="โหมดซัพจะตามคนนี้">${opts.join("")}</select>`;
+}
+
 function kindOf(slot) {
   if (slot.asleep) return "asleep";
   if (!slot.open) return "closed";
@@ -134,8 +149,10 @@ function chipsHTML(h, memMB) {
 
 function sigOf(slot) {
   const st = slot.status || {};
+  const a = st.hero && st.hero.autoSet;
   return [slot.open, slot.parked, slot.mobile, slot.asleep, slot.safety, st.kind, st.account, st.hero && st.hero.name, st.hero && st.hero.lv,
-    st.hero && st.hero.auto, st.online, st.badgeBad, st.badge, st.map, st.error, st.psave, st.mobileOn, st.gfx].join("|");
+    st.hero && st.hero.auto, st.online, st.badgeBad, st.badge, st.map, st.error, st.psave, st.mobileOn, st.gfx,
+    a ? [a.mode, a.supFight, a.supLock, (a.party || []).map((p) => p.key).join(",")].join(":") : ""].join("|");
 }
 
 function bodyHTML(slot) {
@@ -170,6 +187,7 @@ function bodyHTML(slot) {
       <div class="kv"><span>แผนที่</span><b>${esc(st.map || "—")}</b></div>
       <div class="rowline"><span class="hud-label">ภาพ</span><div class="seg">${segHTML(st.gfx)}</div><span class="spacer"></span><button class="btn tiny ghost" data-act="logout" title="ออกจากระบบของช่องนี้ เพื่อสลับบัญชี">ลืมบัญชี</button></div>
       <div class="rowline"><span class="hud-label">AUTO</span><span class="note">${esc(autoSummary(hero.autoSet))}</span><span class="spacer"></span><button class="btn tiny ${hero.auto ? "on" : ""}" data-act="auto" title="เปิด/ปิดออโต้ฟาร์ม (เหมือนกด Z)">AUTO: ${hero.auto ? "เปิด" : "ปิด"}</button><button class="btn tiny ${slot.safety ? "on" : ""}" data-act="safety" title="HP ≤40% หรือ SP ≤20% ให้ดื่มยาให้เอง (ตัวซัพเดินตามแล้วไม่ดื่มยา)">ยา: ${slot.safety ? "เปิด" : "ปิด"}</button><button class="btn tiny ghost" data-act="autoset" title="เปิดหน้าตั้งค่า AUTO ของเกม: ซ่อมที่เมือง ขายของ เติมยา">ตั้งค่า</button></div>
+      ${hero.autoSet ? `<div class="rowline"><span class="hud-label">โหมด</span>${autoModeHTML(hero.autoSet)}<span class="spacer"></span>${hero.autoSet.mode === "support" ? followHTML(hero.autoSet) : ""}</div>` : ""}
       <div class="bars">
         ${bar("hp", hero.hpPct, `${fmt(hero.hp)} / ${fmt(hero.maxHp)}`)}
         ${bar("sp", hero.spPct, `${fmt(hero.sp)} / ${fmt(hero.maxSp)}`)}
@@ -272,6 +290,14 @@ async function apply(promise) {
   if (next) { S = next; render(); }
 }
 
+document.addEventListener("change", (e) => {
+  const sel = e.target.closest('[data-act="follow"]');
+  if (!sel) return;
+  const card = sel.closest(".card");
+  const n = card ? Number(card.dataset.n) : 0;
+  if (n) apply(window.nc.autocfg(n, { supLock: sel.value }));
+});
+
 document.addEventListener("click", (e) => {
   const btn = e.target.closest("[data-act]");
   if (!btn) return;
@@ -289,6 +315,10 @@ document.addEventListener("click", (e) => {
   else if (act === "autoset") apply(nc.autoset(n));
   else if (act === "auto") apply(nc.auto(n, !btn.textContent.includes("เปิด")));
   else if (act === "safety") apply(nc.safety(n, !btn.textContent.includes("เปิด")));
+  else if (act === "automode") {
+    const m = btn.dataset.mode;
+    apply(nc.autocfg(n, m === "farm" ? { mode: "farm" } : { mode: "support", supFight: m === "sf" }));
+  }
   else if (act === "logout") { if (confirm("ลืมบัญชีของช่องนี้? ต้องล็อกอินใหม่เพื่อเปลี่ยนบัญชี")) apply(nc.logout(n)); }
   else if (act === "reload") apply(nc.reload(n));
   else if (act === "close") apply(nc.close(n));
