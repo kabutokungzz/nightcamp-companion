@@ -17,7 +17,7 @@ const fs = require("node:fs");
 
 const GAME_URL = (process.env.NC_GAME_URL || "https://play.nightcamp.app/").trim();
 const GAME_ORIGIN = new URL(GAME_URL).origin;
-const MAX_SLOTS = Math.max(1, Math.min(4, Number(process.env.NC_SLOTS) || 4)); // the game's own device cap decides how many may enter the world
+const MAX_SLOTS = 2; // the game's own cap is 2 windows per machine, so the app is built for the same two
 const POLL_MS = 2000;
 const PROBE_TIMEOUT_MS = 4000;
 
