@@ -1,7 +1,7 @@
 {
   "name": "nightcamp-companion",
   "productName": "Night Camp Monitor",
-  "version": "0.6.3",
+  "version": "0.6.4",
   "private": true,
   "author": "kabut",
   "description": "Independent 2-screen companion for the Night Camp web game: separate sessions per account, a login/status monitor, mobile layout per screen and a park (hide) mode. Reads only what the player can already see.",

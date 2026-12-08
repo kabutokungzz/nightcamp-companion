@@ -426,11 +426,6 @@ function render() {
     lg.textContent = `log: ${S.app.logging ? "เปิด" : "ปิด"}`;
     lg.classList.toggle("on", !!S.app.logging);
   }
-  const ka = $("#keepawake");
-  if (ka) {
-    ka.textContent = `กันหลับ: ${S.app.keepAwake ? "เปิด" : "ปิด"}`;
-    ka.classList.toggle("on", !!S.app.keepAwake);
-  }
   $("#meta").textContent = `v${S.app.version} · ${S.app.maxSlots} จอ · RAM ${fmtMB(S.app.memMB)} · ${S.app.gameUrl}`;
 }
 
@@ -502,10 +497,6 @@ $("#logs").addEventListener("click", () => window.nc.openLogs());
 
 $("#logging").addEventListener("click", () => {
   if (S) window.nc.logging(!S.app.logging);
-});
-
-$("#keepawake").addEventListener("click", () => {
-  if (S) window.nc.keepawake(!S.app.keepAwake);
 });
 
 $("#sell-close").addEventListener("click", closeSell);
