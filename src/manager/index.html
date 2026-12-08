@@ -36,6 +36,24 @@
     <span id="meta" class="meta"></span>
   </footer>
 
+  <div class="modal" id="auto-modal" hidden>
+    <div class="sheet">
+      <header class="sheet-head">
+        <b>ตั้งค่า AUTO</b>
+        <span class="badge" id="auto-slot"></span>
+        <span class="spacer"></span>
+        <button class="btn ghost" id="auto-close">ปิด</button>
+      </header>
+      <div class="sheet-body" id="auto-body"></div>
+      <footer class="sheet-foot">
+        <span class="note" id="auto-note">ชุดเดียวกับหน้าตั้งค่า AUTO ของเกม</span>
+        <span class="spacer"></span>
+        <button class="btn" id="auto-cancel">ยกเลิก</button>
+        <button class="btn primary" id="auto-save">บันทึก</button>
+      </footer>
+    </div>
+  </div>
+
   <div class="modal" id="sell-modal" hidden>
     <div class="sheet">
       <header class="sheet-head">
@@ -46,7 +64,7 @@
       </header>
       <div class="sheet-body" id="sell-body"></div>
       <footer class="sheet-foot">
-        <span class="note">ชุดเดียวกับหน้าตั้งค่า AUTO ของเกม</span>
+        <span class="note" id="sell-note">ชุดเดียวกับหน้าตั้งค่า AUTO ของเกม</span>
         <span class="spacer"></span>
         <button class="btn" id="sell-cancel">ยกเลิก</button>
         <button class="btn primary" id="sell-save">บันทึก</button>

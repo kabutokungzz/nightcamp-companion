@@ -11,12 +11,13 @@
 //    switch as ESC > ตั้งค่า > ปุ่มแบบมือถือ
 //  - every action and every state change goes to companion-<day>.log + .jsonl
 
-const { app, BrowserWindow, ipcMain, Menu, shell } = require("electron");
+const { app, BrowserWindow, ipcMain, Menu, shell, screen } = require("electron");
 const path = require("node:path");
 const fs = require("node:fs");
 
 const GAME_URL = (process.env.NC_GAME_URL || "https://play.nightcamp.app/").trim();
-const GAME_ORIGIN = new URL(GAME_URL).origin;
+let GAME_ORIGIN = "https://play.nightcamp.app";
+try { GAME_ORIGIN = new URL(GAME_URL).origin; } catch { console.error("[nc] bad NC_GAME_URL:", GAME_URL); }
 const MAX_SLOTS = 2; // the game's own cap is 2 windows per machine, so the app is built for the same two
 const POLL_MS = 2000;
 const PROBE_TIMEOUT_MS = 4000;
@@ -56,6 +57,15 @@ function writeLog(level, ev, data) {
 const log = (ev, data) => writeLog("info", ev, data);
 const warn = (ev, data) => writeLog("warn", ev, data);
 const logErr = (ev, data) => writeLog("error", ev, data);
+
+// every call into a page has a deadline: a hung renderer must not hold an action forever
+function withTimeout(p, ms) {
+  let t = null;
+  return Promise.race([
+    p,
+    new Promise((_, reject) => { t = setTimeout(() => reject(new Error("timeout")), ms || 5000); }),
+  ]).finally(() => { if (t) clearTimeout(t); });
+}
 
 // ---------------------------------------------------------------- state file
 
@@ -162,9 +172,10 @@ const PROBE_JS = `(() => {
       } catch (e) { /* no buffs row */ }
       let autoSet = null;
       try {
-        const S = NC.Auto && NC.Auto.set && NC.Auto.set.sell;
         const A = NC.Auto && NC.Auto.set;
-        if (S) {
+        if (A) {
+          const C = NC.AutoPremium && NC.AutoPremium.cfg ? NC.AutoPremium.cfg() : null;
+          const S = (C && C.sell) || null;
           let party = [];
           try {
             const pn = NC.PartyNet;
@@ -174,14 +185,16 @@ const PROBE_JS = `(() => {
             }
           } catch (e) { /* no party */ }
           autoSet = {
-            on: !!S.on, fix: !!S.fix, fixAt: Math.round((S.fixAt || 0) * 100), buy: !!S.buy, red: S.red | 0, blue: S.blue | 0, atCamp: !!S.atCamp,
+            on: S ? !!S.on : false, fix: S ? !!S.fix : false, fixAt: S ? Math.round((S.fixAt || 0) * 100) : 0,
+            buy: S ? !!S.buy : false, red: S ? (S.red | 0) : 0, blue: S ? (S.blue | 0) : 0, atCamp: S ? !!S.atCamp : false,
             mode: A.mode === "support" ? "support" : "farm", supFight: !!A.supFight, supLock: A.supLock || "",
-            supportJob: !!(NC.isSupportJob && NC.isSupportJob(p.job)), party: party,
-            sell: {
+            supportJob: !!(NC.AutoSupport && NC.AutoSupport.supportJob ? NC.AutoSupport.supportJob(p.job) : (NC.isSupportJob && NC.isSupportJob(p.job))),
+            party: party,
+            sell: S ? {
               on: !!S.on, at: S.at, atCamp: !!S.atCamp, fix: !!S.fix, fixAt: S.fixAt, keepLuck: !!S.keepLuck,
               matAuto: !!S.matAuto, matPrice: S.matPrice | 0, buy: !!S.buy, red: S.red | 0, blue: S.blue | 0,
               redSize: S.redSize || "auto", blueSize: S.blueSize || "auto", gearBy: S.gearBy || {}
-            },
+            } : null,
             rules: (function () {
               const R = NC.AutoPremium && NC.AutoPremium.RULES;
               if (!R) return null;
@@ -190,7 +203,19 @@ const PROBE_JS = `(() => {
                 fixAt: R.fixAt, potSize: R.potSize, potMax: R.potMax, potStepN: R.potStepN, priceSteps: R.priceSteps,
                 groups: (R.groups || []).map(function (g) { return [g[0], g[1]]; }), sellGear: R.sellGear
               };
-            })()
+            })(),
+            farm: {
+              boss: !!A.boss, loot: !!A.loot, rest: !!A.rest, flee: !!A.flee, retaliate: !!A.retaliate,
+              share: !!A.share, group: !!A.group, skills: !!A.skills, skillOnly: !!A.skillOnly, rise: !!A.rise,
+              range: A.range === "near" ? "near" : "map", radius: A.radius | 0, lootWhen: A.lootWhen === "near" ? "near" : "fight",
+              hpPot: Number(A.hpPot) || 0, spPot: Number(A.spPot) || 0
+            },
+            stop: C && C.stop ? { on: !!C.stop.on, mode: C.stop.mode === "at" ? "at" : "after", hours: C.stop.hours, at: C.stop.at, end: C.stop.end === "here" ? "here" : "camp" } : null,
+            hop: C && C.hop ? { on: !!C.hop.on, n: C.hop.n } : null,
+            low: C && C.low ? { on: !!C.low.on, at: C.low.at } : null,
+            fall: C && C.fall ? { again: C.fall.again } : null,
+            tix: C && C.tix ? { exp: !!C.tix.exp, job: !!C.tix.job, drop: !!C.tix.drop } : null,
+            sup: { dist: A.supDist || "mid", heal: Number(A.supHeal) || 0.7, warp: A.supWarp !== false, pay: !!A.supPay }
           };
         }
       } catch (e) { /* the hero still shows */ }
@@ -203,9 +228,13 @@ const PROBE_JS = `(() => {
         auto: !!(NC.Auto && NC.Auto.on),
         dead: !!(p.dead > 0),
         sit: !!p.sit,
-        ch: (NC.Online && NC.Online.channelId) || "",
+        ch: (NC.Online && ((NC.Online.snap && NC.Online.snap.channelId) || NC.Online.channelId)) || "",
         rtt: (NC.Online && NC.Online.rtt != null) ? Math.round(NC.Online.rtt) : null,
         pots: { red: p.potions | 0, blue: p.spPotions | 0 },
+        potTotal: {
+          red: (NC.POT && NC.POT.count) ? NC.POT.count(p, "red") : 0,
+          blue: (NC.POT && NC.POT.count) ? NC.POT.count(p, "blue") : 0
+        },
         weight: weight,
         dur: dur,
         skills: skills,
@@ -248,23 +277,29 @@ function deriveStatus(r) {
 }
 
 async function probeSlot(s) {
+  if (s.probing) return;
   const win = s.win;
   if (!win || win.isDestroyed()) return;
   const wc = win.webContents;
   if (wc.isLoading()) {
-    if (s.status.kind !== "loading") setStatus(s, { kind: "loading" });
+    if (s.status.kind !== "loading" && s.status.kind !== "error") setStatus(s, { kind: "loading" });
     return;
   }
+  s.probing = true;
+  let tid = null;
   try {
     const r = await Promise.race([
       wc.executeJavaScript(PROBE_JS, false),
-      new Promise((_, reject) => setTimeout(() => reject(new Error("probe timeout")), PROBE_TIMEOUT_MS)),
+      new Promise((_, reject) => { tid = setTimeout(() => reject(new Error("probe timeout")), PROBE_TIMEOUT_MS); }),
     ]);
     setStatus(s, deriveStatus(r));
     maybeSafety(s);
   } catch {
-    if (s.status.kind !== "loading") setStatus(s, { kind: "loading" });
+    if (s.status.kind !== "loading" && s.status.kind !== "error") setStatus(s, { kind: "loading" });
     // navigation in flight or a busy page: the next tick reads it again
+  } finally {
+    if (tid) clearTimeout(tid);
+    s.probing = false;
   }
 }
 
@@ -328,6 +363,17 @@ function allowNavigation(url) {
   } catch { return false; }
 }
 
+// a saved position that no longer sits on a screen is dropped (the window centres itself)
+function clampPos(x, y, w, h) {
+  if (!Number.isFinite(x) || !Number.isFinite(y)) return {};
+  try {
+    const d = screen.getDisplayNearestPoint({ x: Math.round(x + w / 2), y: Math.round(y + h / 2) });
+    const a = d.workArea;
+    if (x + w / 2 < a.x || x + w / 2 > a.x + a.width || y + h / 2 < a.y || y + h / 2 > a.y + a.height) return {};
+  } catch { return {}; }
+  return { x: Math.round(x), y: Math.round(y) };
+}
+
 function createSlot(n, { focus = false, restore = false } = {}) {
   const st = slotState(n);
   const existing = slots.get(n);
@@ -344,8 +390,7 @@ function createSlot(n, { focus = false, restore = false } = {}) {
   if (restore && fs.existsSync(snap)) args.push(`--nc-restore=${snap}`);
   const win = new BrowserWindow({
     width, height,
-    x: Number.isFinite(st.x) ? st.x : undefined,
-    y: Number.isFinite(st.y) ? st.y : undefined,
+    ...clampPos(st.x, st.y, width, height),
     minWidth: 420, minHeight: 360,
     title: `Night Camp — ช่อง ${n}`,
     backgroundColor: "#0e0c18",
@@ -459,7 +504,12 @@ function closeSlot(n) {
   const st = slotState(n);
   const s = slots.get(n);
   if (s && s.win && !s.win.isDestroyed()) { s.win.close(); return; }
-  if (st.asleep) { st.asleep = false; st.open = false; saveState(); log("slot.forget", { slot: n }); broadcast(); }
+  if (st.asleep) {
+    st.asleep = false; st.open = false; saveState();
+    try { fs.unlinkSync(path.join(sleepDir, `slot${n}.json`)); } catch { /* no snapshot */ }
+    log("slot.forget", { slot: n });
+    broadcast();
+  }
 }
 
 // "หลับ": keep the page's tab storage on disk, then throw the whole renderer away.
@@ -468,20 +518,24 @@ function closeSlot(n) {
 function sleepSlot(n) {
   const s = slots.get(n);
   const st = slotState(n);
-  if (!s || !s.win || s.win.isDestroyed()) return;
+  if (!s || !s.win || s.win.isDestroyed() || s.sn) return;
+  s.sn = true;
   (async () => {
     try {
-      const data = await s.win.webContents.executeJavaScript(SNAP_JS, false);
+      const data = await withTimeout(s.win.webContents.executeJavaScript(SNAP_JS, false), 5000);
       fs.writeFileSync(path.join(sleepDir, `slot${n}.json`), JSON.stringify({ at: Date.now(), ls: data.ls || {}, ss: data.ss || {} }));
       log("slot.sleep.snapshot", { slot: n, ls: Object.keys((data && data.ls) || {}).length, ss: Object.keys((data && data.ss) || {}).length });
     } catch (e) {
       warn("slot.sleep.snapshot.failed", { slot: n, error: String(e && e.message) });
     }
+    // woken or closed while the snapshot was being read: that window is not ours to destroy
+    if (slots.get(n) !== s || !s.win || s.win.isDestroyed()) { s.sn = false; return; }
     st.asleep = true;
     st.open = false;
     saveState();
     log("slot.sleep", { slot: n });
     try { s.win.destroy(); } catch (e) { warn("slot.sleep.destroy.failed", { slot: n, error: String(e && e.message) }); }
+    s.sn = false;
     broadcast();
   })();
 }
@@ -504,13 +558,13 @@ async function setMobile(n, on) {
   if (s && s.win && !s.win.isDestroyed()) {
     try {
       // the game's own switch (js/mobile.js NC.Mobile.set): live, no reload; it also keeps nightcamp.touch.v1
-      const live = await s.win.webContents.executeJavaScript(
+      const live = await withTimeout(s.win.webContents.executeJavaScript(
         `(() => {
           const M = window.NC && NC.Mobile;
           if (M && M.set) { M.set(${on ? '"on"' : '"off"'}); return !!M.on; }
           try { localStorage.setItem("nightcamp.touch.v1", ${on ? '"on"' : '"off"'}); } catch (e) {}
           return null;
-        })()`, false);
+        })()`, false), 4000);
       log("slot.mobile.live", { slot: n, on: !!on, result: live });
     } catch (e) { warn("slot.mobile.write.failed", { slot: n, error: String(e && e.message) }); }
     s.mobile = !!on;
@@ -615,70 +669,151 @@ async function setAuto(n, on) {
   const s = slots.get(n);
   if (!s || !s.win || s.win.isDestroyed()) return;
   try {
-    const r = await s.win.webContents.executeJavaScript(
+    const r = await withTimeout(s.win.webContents.executeJavaScript(
       `(() => {
         const A = window.NC && NC.Auto, g = window.NC && NC.game;
         if (!A || !g || typeof A.toggle !== "function") return "unsupported";
         if (!!A.on === ${on ? "true" : "false"}) return "already";
-        A.toggle(g);
+        if (typeof A.byHand === "function") A.byHand(g);
+        else A.toggle(g);
         return !!A.on;
-      })()`, true);
+      })()`, true), 4000);
     log("slot.auto", { slot: n, on: !!on, result: r });
   } catch (e) { warn("slot.auto.failed", { slot: n, error: String(e && e.message) }); }
   broadcast();
 }
 
-function setSafety(n, on) {  const st = slotState(n);
+function setSafety(n, on) {
+  const st = slotState(n);
   st.safety = !!on;
   saveState();
   log("slot.safety", { slot: n, on: !!on });
   broadcast();
 }
 
-// AUTO's mode (farm / support / support+fight) and who the support follows
+// AUTO's mode, support target and the farm/timer switches — all of them the game's own SET
 async function setAutoCfg(n, cfg) {
   const s = slots.get(n);
-  if (!s || !s.win || s.win.isDestroyed()) return;
-  const bits = [];
-  if (cfg.mode === "support" || cfg.mode === "farm") bits.push(`S.mode = ${JSON.stringify(cfg.mode)};`);
-  if (typeof cfg.supFight === "boolean") bits.push(`S.supFight = ${cfg.supFight ? "true" : "false"};`);
-  if (typeof cfg.supLock === "string") bits.push(`S.supLock = ${JSON.stringify(cfg.supLock.slice(0, 80))};`);
-  if (!bits.length) return;
+  if (!s || !s.win || s.win.isDestroyed() || !cfg || typeof cfg !== "object") return;
+  const patch = {};
+  if (cfg.mode === "support" || cfg.mode === "farm") patch.mode = cfg.mode;
+  if (typeof cfg.supFight === "boolean") patch.supFight = cfg.supFight;
+  if (typeof cfg.supLock === "string") patch.supLock = cfg.supLock.slice(0, 80);
+  if (cfg.farm && typeof cfg.farm === "object") {
+    const f = cfg.farm, out = {};
+    for (const k of ["boss", "loot", "rest", "flee", "retaliate", "share", "group", "skills", "skillOnly", "rise"]) if (typeof f[k] === "boolean") out[k] = f[k];
+    if (f.range === "map" || f.range === "near") out.range = f.range;
+    if (Number.isFinite(f.radius)) out.radius = Math.max(200, Math.min(2000, Math.round(f.radius / 100) * 100));
+    if (f.lootWhen === "fight" || f.lootWhen === "near") out.lootWhen = f.lootWhen;
+    if ([0, 0.3, 0.5, 0.7].includes(f.hpPot)) out.hpPot = f.hpPot;
+    if ([0, 0.2, 0.4].includes(f.spPot)) out.spPot = f.spPot;
+    if (Object.keys(out).length) patch.farm = out;
+  }
+  if (cfg.stop && typeof cfg.stop === "object") {
+    const st = cfg.stop, out = {};
+    if (typeof st.on === "boolean") out.on = st.on;
+    if (st.mode === "after" || st.mode === "at") out.mode = st.mode;
+    if ([0.5, 1, 1.5, 2, 3, 4, 6, 8, 12].includes(st.hours)) out.hours = st.hours;
+    if (Number.isFinite(st.at)) out.at = Math.max(0, Math.min(1425, Math.round(st.at / 15) * 15));
+    if (st.end === "camp" || st.end === "here") out.end = st.end;
+    if (Object.keys(out).length) patch.stop = out;
+  }
+  if (cfg.hop && typeof cfg.hop === "object") {
+    const h = cfg.hop, out = {};
+    if (typeof h.on === "boolean") out.on = h.on;
+    if ([1, 2, 3, 4].includes(h.n)) out.n = h.n;
+    if (Object.keys(out).length) patch.hop = out;
+  }
+  if (cfg.low && typeof cfg.low === "object") {
+    const l = cfg.low, out = {};
+    if (typeof l.on === "boolean") out.on = l.on;
+    if ([0.1, 0.15, 0.2, 0.25, 0.3, 0.4].includes(l.at)) out.at = l.at;
+    if (Object.keys(out).length) patch.low = out;
+  }
+  if (cfg.fall && typeof cfg.fall === "object" && [0, 15, 30, 60].includes(cfg.fall.again)) patch.fall = { again: cfg.fall.again };
+  if (cfg.tix && typeof cfg.tix === "object") {
+    const t = cfg.tix, out = {};
+    for (const k of ["exp", "job", "drop"]) if (typeof t[k] === "boolean") out[k] = t[k];
+    if (Object.keys(out).length) patch.tix = out;
+  }
+  if (cfg.sup && typeof cfg.sup === "object") {
+    const p = cfg.sup, out = {};
+    if (["close", "mid", "far"].includes(p.dist)) out.dist = p.dist;
+    if ([0.5, 0.7, 0.9].includes(p.heal)) out.heal = p.heal;
+    if (typeof p.warp === "boolean") out.warp = p.warp;
+    if (typeof p.pay === "boolean") out.pay = p.pay;
+    if (Object.keys(out).length) patch.sup = out;
+  }
+  if (!Object.keys(patch).length) return;
   try {
-    const r = await s.win.webContents.executeJavaScript(
+    const r = await withTimeout(s.win.webContents.executeJavaScript(
       `(() => {
         const A = window.NC && NC.Auto, S = A && A.set;
         if (!S) return "unsupported";
-        ${bits.join("\n        ")}
+        const P = ${JSON.stringify(patch)};
+        if (P.mode) S.mode = P.mode;
+        if (typeof P.supFight === "boolean") S.supFight = P.supFight;
+        if (typeof P.supLock === "string") S.supLock = P.supLock;
+        if (P.farm) {
+          for (const k in P.farm) if (k !== "range" && k !== "radius") S[k] = P.farm[k];
+          if (P.farm.range || P.farm.radius != null) {
+            const mode = P.farm.range || S.range, rad = P.farm.radius != null ? P.farm.radius : S.radius;
+            if (A.setRange) A.setRange(NC.game, mode, rad);
+            else { S.range = mode; S.radius = rad; }
+          }
+        }
+        if (P.sup) {
+          if (P.sup.dist) S.supDist = P.sup.dist;
+          if (P.sup.heal != null) S.supHeal = P.sup.heal;
+          if (typeof P.sup.warp === "boolean") S.supWarp = P.sup.warp;
+          if (typeof P.sup.pay === "boolean") S.supPay = P.sup.pay;
+        }
         if (A.saveSet) A.saveSet();
-        return { mode: S.mode, supFight: !!S.supFight, supLock: S.supLock || "" };
-      })()`, true);
-    log("slot.autocfg", { slot: n, cfg: cfg, result: r });
-  } catch (e) { warn("slot.autocfg.failed", { slot: n, error: String(e && e.message) }); }
-  broadcast();
+        const AP = window.NC && NC.AutoPremium;
+        if (AP && AP.cfg && AP.put) {
+          const C = AP.cfg();
+          if (C) {
+            if (P.stop) C.stop = Object.assign({ on: false, mode: "after", hours: 2, at: 360, end: "camp" }, C.stop, P.stop);
+            if (P.hop) C.hop = Object.assign({ on: false, n: 2 }, C.hop, P.hop);
+            if (P.low) C.low = Object.assign({ on: false, at: 0.2 }, C.low, P.low);
+            if (P.fall) C.fall = Object.assign({ on: true, again: 0 }, C.fall, P.fall);
+            if (P.tix) C.tix = Object.assign({ exp: false, job: false, drop: false }, C.tix, P.tix);
+            AP.put(C);
+          }
+        }
+        return "ok";
+      })()`, true), 5000);
+    log("slot.autocfg", { slot: n, cfg: patch, result: r });
+    return r === "ok";
+  } catch (e) { warn("slot.autocfg.failed", { slot: n, error: String(e && e.message) }); return false; }
 }
 
 function maybeSafety(s) {
   const st = slotState(s.n);
   if (!st.safety) return;
+  if (!s.win || s.win.isDestroyed() || s.win.webContents.isDestroyed()) return;
   const h = s.status && s.status.hero;
   if (!h || s.status.kind !== "game" || h.dead || h.sit) return;
   const now = Date.now();
   if (now - (s.lastDrink || 0) < 2600) return;
-  const red = (h.bottles && h.bottles[0] && h.bottles[0].count) | 0;
-  const blue = (h.bottles && h.bottles[1] && h.bottles[1].count) | 0;
+  const red = h.potTotal ? h.potTotal.red | 0 : 0;
+  const blue = h.potTotal ? h.potTotal.blue | 0 : 0;
   let color = "";
   if (h.hpPct <= 40 && red > 0) color = "red";
   else if (h.spPct <= 20 && blue > 0) color = "blue";
   if (!color) return;
-  s.lastDrink = now;
-  s.win.webContents.executeJavaScript(
+  withTimeout(s.win.webContents.executeJavaScript(
     `(() => {
       const NC = window.NC;
       if (!NC || !NC.drinkPotion) return false;
       return !!NC.drinkPotion(NC.game, NC.game.player, ${JSON.stringify(color)});
-    })()`, true)
-    .then((ok) => { if (ok) log("slot.safety.drink", { slot: s.n, color: color, hp: h.hpPct, sp: h.spPct }); })
+    })()`, true), 4000)
+    .then((ok) => {
+      if (ok) {
+        s.lastDrink = Date.now();
+        log("slot.safety.drink", { slot: s.n, color: color, hp: h.hpPct, sp: h.spPct });
+      }
+    })
     .catch(() => { /* the next probe tries again */ });
 }
 
@@ -708,19 +843,20 @@ async function setSellCfg(n, p) {
   }
   if (!Object.keys(patch).length) return;
   try {
-    const r = await s.win.webContents.executeJavaScript(
+    const r = await withTimeout(s.win.webContents.executeJavaScript(
       `(() => {
-        const A = window.NC && NC.Auto, S = A && A.set, sell = S && S.sell;
-        if (!sell) return "unsupported";
+        const AP = window.NC && NC.AutoPremium;
+        const C = AP && AP.cfg ? AP.cfg() : null;
+        if (!C || !C.sell) return "unsupported";
         const P = ${JSON.stringify(patch)};
-        for (const k in P) if (k !== "gearBy") sell[k] = P[k];
-        if (P.gearBy) sell.gearBy = Object.assign({}, sell.gearBy, P.gearBy);
-        if (A.saveSet) A.saveSet();
-        return { on: !!sell.on, at: sell.at, fix: !!sell.fix, fixAt: sell.fixAt, red: sell.red | 0, blue: sell.blue | 0 };
-      })()`, true);
+        for (const k in P) if (k !== "gearBy") C.sell[k] = P[k];
+        if (P.gearBy) C.sell.gearBy = Object.assign({}, C.sell.gearBy, P.gearBy);
+        AP.put(C);
+        return { on: !!C.sell.on, at: C.sell.at };
+      })()`, true), 5000);
     log("slot.sellcfg", { slot: n, patch: patch, result: r });
-  } catch (e) { warn("slot.sellcfg.failed", { slot: n, error: String(e && e.message) }); }
-  broadcast();
+    return !!(r && r !== "unsupported");
+  } catch (e) { warn("slot.sellcfg.failed", { slot: n, error: String(e && e.message) }); return false; }
 }
 
 function snapshot() {
@@ -789,6 +925,13 @@ function fixture(list) {
           groups: [["weapon", "อาวุธ"], ["hat", "หมวก"], ["top", "เสื้อ"], ["pants", "กางเกง / รองเท้า"], ["cape", "ผ้าคลุม"], ["shield", "โล่"], ["acc", "เครื่องประดับ"], ["glasses", "แว่น"]],
           sellGear: ["", "common", "rare", "epic"],
         },
+        farm: { boss: false, loot: true, rest: false, flee: true, retaliate: true, share: true, group: true, skills: true, skillOnly: false, rise: true, range: "map", radius: 1300, lootWhen: "fight", hpPot: 0.5, spPot: 0.2 },
+        stop: { on: false, mode: "after", hours: 2, at: 360, end: "camp" },
+        hop: { on: false, n: 2 },
+        low: { on: false, at: 0.2 },
+        fall: { again: 0 },
+        tix: { exp: false, job: false, drop: false },
+        sup: { dist: "mid", heal: 0.7, warp: true, pay: false },
       },
       weight: { w: 3120, cap: 4200, pct: 74, band: 1, note: "HP/SP ไม่ฟื้นเอง" },
       dur: [{ slot: "weapon", v: 12 }, { slot: "top", v: 64 }],
@@ -828,8 +971,7 @@ function createManager() {
   managerWin = new BrowserWindow({
     width: Number(b.w) || 1020,
     height: Number(b.h) || 720,
-    x: Number.isFinite(b.x) ? b.x : undefined,
-    y: Number.isFinite(b.y) ? b.y : undefined,
+    ...clampPos(b.x, b.y, Number(b.w) || 1020, Number(b.h) || 720),
     minWidth: 860, minHeight: 560,
     title: "Night Camp Monitor",
     backgroundColor: "#121020",
@@ -851,8 +993,9 @@ function createManager() {
       setTimeout(async () => {
         try {
           if (process.env.NC_SHOT_MODAL) {
+            const act = process.env.NC_SHOT_MODAL === "auto" ? "autocfg" : "sell";
             await managerWin.webContents.executeJavaScript(
-              `(() => { const b = document.querySelector('[data-act="sell"]'); if (b) b.click(); })()`, true);
+              `(() => { const b = document.querySelector('[data-act="${act}"]'); if (b) b.click(); })()`, true);
             await new Promise((r) => setTimeout(r, 400));
           }
           const img = await managerWin.webContents.capturePage();
@@ -905,14 +1048,16 @@ if (!gotLock) {
     ipcMain.handle("nc:slot/auto", async (_e, n, on) => { if (validSlot(n)) await setAuto(n, !!on); return snapshot(); });
     ipcMain.handle("nc:slot/safety", (_e, n, on) => { if (validSlot(n)) setSafety(n, !!on); return snapshot(); });
     ipcMain.handle("nc:slot/autocfg", async (_e, n, cfg) => {
-      if (validSlot(n) && cfg && typeof cfg === "object") await setAutoCfg(n, cfg);
-      return snapshot();
+      let ok = false;
+      if (validSlot(n) && cfg && typeof cfg === "object") ok = await setAutoCfg(n, cfg);
+      return { ok, state: snapshot() };
     });
     ipcMain.handle("nc:slot/sellcfg", async (_e, n, p) => {
-      if (validSlot(n) && p && typeof p === "object") await setSellCfg(n, p);
-      return snapshot();
+      let ok = false;
+      if (validSlot(n) && p && typeof p === "object") ok = await setSellCfg(n, p);
+      return { ok, state: snapshot() };
     });
-    ipcMain.handle("nc:logs", () => { shell.openPath(logDir); return true; });
+    ipcMain.handle("nc:logs", () => { try { fs.mkdirSync(logDir, { recursive: true }); } catch { /* ignore */ } shell.openPath(logDir); return true; });
     ipcMain.handle("nc:logging", (_e, on) => { setLogging(!!on); return snapshot(); });
     ipcMain.handle("nc:quit", () => { quitting = true; app.quit(); return true; });
 

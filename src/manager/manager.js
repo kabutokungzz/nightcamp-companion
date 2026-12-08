@@ -90,20 +90,28 @@ function sellFormHTML(a) {
     ${gear}`;
 }
 
+function syncModal() {
+  const any = !$("#sell-modal").hidden || !$("#auto-modal").hidden;
+  for (const el of [document.querySelector(".top"), $("#slots")]) if (el) el.inert = any;
+}
+
 function openSell(n) {
   const slot = S && S.slots.find((x) => x.n === n);
   const hero = slot && slot.status && slot.status.hero;
-  const a = hero && hero.autoSet;
-  if (!a) return;
+  const a = (hero && hero.autoSet) || {};
+  closeAuto();
   sellSlot = n;
   $("#sell-slot").textContent = `ช่อง ${n}`;
+  $("#sell-note").textContent = "ชุดเดียวกับหน้าตั้งค่า AUTO ของเกม";
   $("#sell-body").innerHTML = sellFormHTML(a);
   $("#sell-modal").hidden = false;
+  syncModal();
 }
 
 function closeSell() {
   sellSlot = 0;
   $("#sell-modal").hidden = true;
+  syncModal();
 }
 
 function followHTML(a) {
@@ -113,6 +121,78 @@ function followHTML(a) {
   for (const p of list) opts.push(`<option value="${esc(p.key)}"${p.key === cur ? " selected" : ""}>${esc(p.name)}${p.leader ? " (หัวหน้า)" : ""}</option>`);
   if (cur && !list.some((p) => p.key === cur)) opts.push(`<option value="${esc(cur)}" selected>(คนเดิม · ไม่อยู่ในปาร์ตี้)</option>`);
   return `<select class="sel" data-act="follow" title="โหมดซัพจะตามคนนี้">${opts.join("")}</select>`;
+}
+
+function autoFormHTML(a) {
+  const f = a && a.farm, st = a && a.stop, hp = a && a.hop, lo = a && a.low, fa = a && a.fall, tx = a && a.tix, su = a && a.sup;
+  if (!f || !st || !hp || !lo || !fa || !tx || !su) return `<p class="hint">อ่านค่าตั้ง AUTO ไม่ครบ (ต้องอยู่ในเกม)</p>`;
+  const opt = (v, t, cur) => `<option value="${esc(v)}"${String(cur) === String(v) ? " selected" : ""}>${esc(t)}</option>`;
+  const chk = (id, on, label) => `<label class="chk"><input type="checkbox" id="${id}" ${on ? "checked" : ""}> ${label}</label>`;
+  const pct = (v) => Math.round((Number(v) || 0) * 100);
+  const hpOpts = [0, 0.3, 0.5, 0.7].map((v) => opt(pct(v), v ? pct(v) + "%" : "ไม่ใช้", pct(f.hpPot))).join("");
+  const spOpts = [0, 0.2, 0.4].map((v) => opt(pct(v), v ? pct(v) + "%" : "ไม่ใช้", pct(f.spPot))).join("");
+  const hours = [0.5, 1, 1.5, 2, 3, 4, 6, 8, 12].map((v) => opt(v, v + " ชม.", st.hours)).join("");
+  const mins = String(Math.floor((st.at || 0) / 60)).padStart(2, "0") + ":" + String((st.at || 0) % 60).padStart(2, "0");
+  const lowAt = [0.1, 0.15, 0.2, 0.25, 0.3, 0.4].map((v) => opt(pct(v), pct(v) + "%", pct(lo.at))).join("");
+  const again = [0, 15, 30, 60].map((v) => opt(v, v ? v + " นาที" : "ไม่กลับ", fa.again)).join("");
+  return `
+    <div class="sec">ฟาร์ม</div>
+    ${chk("af-boss", f.boss, "ตีบอส")}
+    ${chk("af-loot", f.loot, "เก็บของดรอป")}
+    ${chk("af-rest", f.rest, "นั่งพักเมื่อ HP/SP ต่ำ")}
+    ${chk("af-flee", f.flee, "ถอยเมื่อเลือดน้อย")}
+    ${chk("af-retaliate", f.retaliate, "ตีกลับมอนที่ตีเรา")}
+    ${chk("af-share", f.share, "ไม่แย่งตีมอนที่คนอื่นสู้อยู่")}
+    ${chk("af-group", f.group, "ฟาร์มข้างปาร์ตี้")}
+    ${chk("af-skills", f.skills, "ใช้สกิล")}
+    ${chk("af-skillonly", f.skillOnly, "ใช้แต่สกิล ไม่ตีธรรมดา")}
+    <label class="field"><span>ระยะฟาร์ม</span><select class="sel" id="af-range">${opt("map", "ทั้งแมพ", f.range)}${opt("near", "รอบตัว", f.range)}</select></label>
+    <label class="field"><span>รัศมี (px)</span><input type="number" id="af-radius" min="200" max="2000" step="100" value="${f.radius | 0}"></label>
+    <label class="field"><span>เก็บของเมื่อ</span><select class="sel" id="af-lootwhen">${opt("fight", "จบรอบตี", f.lootWhen)}${opt("near", "เห็นปุ๊บเก็บ", f.lootWhen)}</select></label>
+    <div class="sec">ยา</div>
+    <label class="field"><span>ดื่มยาแดงเมื่อ HP ≤</span><select class="sel" id="af-hp">${hpOpts}</select></label>
+    <label class="field"><span>ดื่มยาฟ้าเมื่อ SP ≤</span><select class="sel" id="af-sp">${spOpts}</select></label>
+    <div class="sec">ตาย / ตั๋ว</div>
+    ${chk("af-rise", f.rise, "ลุกเองเมื่อฟื้น")}
+    <label class="field"><span>ล้มแล้วกลับมาฟาร์มเองใน</span><select class="sel" id="af-fall">${again}</select></label>
+    ${chk("af-tix-exp", tx.exp, "ต่อตั๋ว EXP อัตโนมัติ")}
+    ${chk("af-tix-job", tx.job, "ต่อตั๋ว Job อัตโนมัติ")}
+    ${chk("af-tix-drop", tx.drop, "ต่อตั๋ว Drop อัตโนมัติ")}
+    <div class="sec">หยุด / ย้ายช่อง</div>
+    ${chk("af-stop-on", st.on, "หยุด AUTO ตามเวลา")}
+    <label class="field"><span>แบบ</span><select class="sel" id="af-stop-mode">${opt("after", "หลังฟาร์ม (ชม.)", st.mode)}${opt("at", "ถึงเวลานาฬิกา", st.mode)}</select></label>
+    <label class="field"><span>ชั่วโมง</span><select class="sel" id="af-stop-hours">${hours}</select></label>
+    <label class="field"><span>เวลานาฬิกา</span><input type="time" id="af-stop-at" value="${mins}"></label>
+    <label class="field"><span>หยุดแล้ว</span><select class="sel" id="af-stop-end">${opt("camp", "กลับแคมป์", st.end)}${opt("here", "อยู่ที่เดิม", st.end)}</select></label>
+    ${chk("af-hop-on", hp.on, "ย้ายช่องเมื่อคนเยอะ")}
+    <label class="field"><span>คนต่อช่อง</span><select class="sel" id="af-hop-n">${[1, 2, 3, 4].map((v) => opt(v, v + " คน", hp.n)).join("")}</select></label>
+    ${chk("af-low-on", lo.on, "วาร์ปกลับแคมป์เมื่อ HP ต่ำ")}
+    <label class="field"><span>เกณฑ์วาร์ป</span><select class="sel" id="af-low-at">${lowAt}</select></label>
+    <div class="sec">ซัพพอร์ต</div>
+    <label class="field"><span>ระยะตาม</span><select class="sel" id="af-supdist">${opt("close", "ชิด (150)", su.dist)}${opt("mid", "ใกล้ (250)", su.dist)}${opt("far", "เว้น (380)", su.dist)}</select></label>
+    <label class="field"><span>ฮีลเมื่อเพื่อน HP ≤</span><select class="sel" id="af-supheal">${[0.5, 0.7, 0.9].map((v) => opt(pct(v), pct(v) + "%", pct(su.heal))).join("")}</select></label>
+    ${chk("af-supwarp", su.warp, "เดินตามเพื่อนที่วาร์ปไปแมพอื่น")}
+    ${chk("af-suppay", su.pay, "จ่ายวาร์ปตามเพื่อน (ต้องมีแพ็ก)")}
+  `;
+}
+
+let autoSlot = 0;
+function openAuto(n) {
+  const slot = S && S.slots.find((x) => x.n === n);
+  const hero = slot && slot.status && slot.status.hero;
+  const a = (hero && hero.autoSet) || {};
+  closeSell();
+  autoSlot = n;
+  $("#auto-slot").textContent = `ช่อง ${n}`;
+  $("#auto-note").textContent = "ชุดเดียวกับหน้าตั้งค่า AUTO ของเกม";
+  $("#auto-body").innerHTML = autoFormHTML(a);
+  $("#auto-modal").hidden = false;
+  syncModal();
+}
+function closeAuto() {
+  autoSlot = 0;
+  $("#auto-modal").hidden = true;
+  syncModal();
 }
 
 function kindOf(slot) {
@@ -183,7 +263,7 @@ function chipsHTML(h, memMB) {
   }
   const d = (h.dur || [])[0];
   if (d && d.v <= 20) {
-    const nm = SLOT_NAME[d.slot] || d.slot;
+    const nm = esc(SLOT_NAME[d.slot] || d.slot);
     out.push(`<span class="chip ${d.v <= 0 ? "bad" : "warn"}">${d.v <= 0 ? nm + "แตก" : nm + " " + d.v + "%"}</span>`);
   }
   out.push(`<span class="chip ${h.auto ? "good" : ""}">AUTO ${h.auto ? "เปิด" : "ปิด"}</span>`);
@@ -243,7 +323,7 @@ function bodyHTML(slot) {
       <div class="kv"><span>บัญชี</span><b>${esc(st.account || "—")}</b></div>
       <div class="kv"><span>แผนที่</span><b>${esc(st.map || "—")}</b></div>
       <div class="rowline"><span class="hud-label">ภาพ</span><div class="seg">${segHTML(st.gfx)}</div><span class="spacer"></span><button class="btn tiny ghost" data-act="logout" title="ออกจากระบบของช่องนี้ เพื่อสลับบัญชี">ลืมบัญชี</button></div>
-      <div class="rowline"><span class="hud-label">AUTO</span><span class="note">${esc(autoSummary(hero.autoSet))}</span><span class="spacer"></span><button class="btn tiny ${hero.auto ? "on" : ""}" data-act="auto" title="เปิด/ปิดออโต้ฟาร์ม (เหมือนกด Z)">AUTO: ${hero.auto ? "เปิด" : "ปิด"}</button><button class="btn tiny ${slot.safety ? "on" : ""}" data-act="safety" title="HP ≤40% หรือ SP ≤20% ให้ดื่มยาให้เอง (ตัวซัพเดินตามแล้วไม่ดื่มยา)">ยา: ${slot.safety ? "เปิด" : "ปิด"}</button><button class="btn tiny ghost" data-act="sell" title="ตั้งค่าขายของ/ซื้อยา/ซ่อม จากหน้านี้">ขาย/ซื้อ</button><button class="btn tiny ghost" data-act="autoset" title="เปิดหน้าตั้งค่า AUTO ของเกม: ซ่อมที่เมือง ขายของ เติมยา">ตั้งค่า</button></div>
+      <div class="rowline"><span class="hud-label">AUTO</span><span class="note">${esc(autoSummary(hero.autoSet))}</span><span class="spacer"></span><button class="btn tiny ${hero.auto ? "on" : ""}" data-act="auto" title="เปิด/ปิดออโต้ฟาร์ม (เหมือนกด Z)">AUTO: ${hero.auto ? "เปิด" : "ปิด"}</button><button class="btn tiny ${slot.safety ? "on" : ""}" data-act="safety" title="HP ≤40% หรือ SP ≤20% ให้ดื่มยาให้เอง (ตัวซัพเดินตามแล้วไม่ดื่มยา)">ยา: ${slot.safety ? "เปิด" : "ปิด"}</button><button class="btn tiny ghost" data-act="autocfg" title="ตั้งค่า AUTO ทั้งชุดจากหน้านี้ (ฟาร์ม/ยา/หยุด/ซัพ)">AUTO…</button><button class="btn tiny ghost" data-act="sell" title="ตั้งค่าขายของ/ซื้อยา/ซ่อม จากหน้านี้">ขาย/ซื้อ</button><button class="btn tiny ghost" data-act="autoset" title="เปิดหน้าตั้งค่า AUTO ของเกม: ซ่อมที่เมือง ขายของ เติมยา">ในเกม</button></div>
       ${hero.autoSet ? `<div class="rowline"><span class="hud-label">โหมด</span>${autoModeHTML(hero.autoSet)}<span class="spacer"></span>${hero.autoSet.mode === "support" ? followHTML(hero.autoSet) : ""}</div>` : ""}
       <div class="bars">
         ${bar("hp", hero.hpPct, `${fmt(hero.hp)} / ${fmt(hero.maxHp)}`)}
@@ -269,7 +349,7 @@ function cardHTML(slot) {
   const asleep = !!slot.asleep;
   const parked = slot.parked ? `<span class="badge warn">ซ่อนจอ · ยังทำงาน</span>` : "";
   const psave = !!st.psave;
-  const canPsave = kind === "game" && !!slot.mobile && !!st.mobileOn;
+  const canPsave = kind === "game" && !!st.mobileOn;
   const psaveTitle = canPsave || psave ? "โหมดประหยัดพลังงานของเกม (จอมืด · AUTO ยังทำงาน)" : "ต้องเปิด 'มือถือ' ก่อน เกมจึงให้ใช้โหมดนี้";
   let footer;
   if (asleep) {
@@ -376,6 +456,7 @@ document.addEventListener("click", (e) => {
   else if (act === "gfx") apply(nc.gfx(n, btn.dataset.mode));
   else if (act === "autoset") apply(nc.autoset(n));
   else if (act === "sell") openSell(n);
+  else if (act === "autocfg") openAuto(n);
   else if (act === "auto") apply(nc.auto(n, !btn.textContent.includes("เปิด")));
   else if (act === "safety") apply(nc.safety(n, !btn.textContent.includes("เปิด")));
   else if (act === "automode") {
@@ -406,7 +487,7 @@ $("#logging").addEventListener("click", () => {
 
 $("#sell-close").addEventListener("click", closeSell);
 $("#sell-cancel").addEventListener("click", closeSell);
-$("#sell-save").addEventListener("click", () => {
+$("#sell-save").addEventListener("click", async () => {
   if (!sellSlot) return;
   const g = (id) => $("#" + id);
   if (!g("sf-on")) { closeSell(); return; }
@@ -427,14 +508,56 @@ $("#sell-save").addEventListener("click", () => {
     gearBy: {},
   };
   for (const sel of document.querySelectorAll("#sell-body .sf-gear")) patch.gearBy[sel.dataset.g] = sel.value;
-  apply(window.nc.sellcfg(sellSlot, patch));
-  closeSell();
+  const res = await window.nc.sellcfg(sellSlot, patch);
+  if (res && res.state) { S = res.state; render(); }
+  if (res && res.ok) { $("#sell-note").textContent = "ชุดเดียวกับหน้าตั้งค่า AUTO ของเกม"; closeSell(); }
+  else $("#sell-note").textContent = "บันทึกไม่สำเร็จ — ช่องปิดหรือยังไม่พร้อม";
 });
 $("#sell-modal").addEventListener("click", (e) => {
   if (e.target.id === "sell-modal") closeSell();
 });
+
+$("#auto-close").addEventListener("click", closeAuto);
+$("#auto-cancel").addEventListener("click", closeAuto);
+$("#auto-save").addEventListener("click", async () => {
+  if (!autoSlot) return;
+  const g = (id) => $("#" + id);
+  if (!g("af-boss")) { closeAuto(); return; }
+  const t = String(g("af-stop-at").value || "00:00").split(":");
+  const at = Math.max(0, Math.min(1425, (Number(t[0]) || 0) * 60 + (Number(t[1]) || 0)));
+  const patch = {
+    farm: {
+      boss: g("af-boss").checked, loot: g("af-loot").checked, rest: g("af-rest").checked, flee: g("af-flee").checked,
+      retaliate: g("af-retaliate").checked, share: g("af-share").checked, group: g("af-group").checked,
+      skills: g("af-skills").checked, skillOnly: g("af-skillonly").checked, rise: g("af-rise").checked,
+      range: g("af-range").value, radius: Number(g("af-radius").value), lootWhen: g("af-lootwhen").value,
+      hpPot: Number(g("af-hp").value) / 100, spPot: Number(g("af-sp").value) / 100,
+    },
+    stop: {
+      on: g("af-stop-on").checked, mode: g("af-stop-mode").value,
+      hours: Number(g("af-stop-hours").value), at: at, end: g("af-stop-end").value,
+    },
+    hop: { on: g("af-hop-on").checked, n: Number(g("af-hop-n").value) },
+    low: { on: g("af-low-on").checked, at: Number(g("af-low-at").value) / 100 },
+    fall: { again: Number(g("af-fall").value) },
+    tix: { exp: g("af-tix-exp").checked, job: g("af-tix-job").checked, drop: g("af-tix-drop").checked },
+    sup: {
+      dist: g("af-supdist").value, heal: Number(g("af-supheal").value) / 100,
+      warp: g("af-supwarp").checked, pay: g("af-suppay").checked,
+    },
+  };
+  const res = await window.nc.autocfg(autoSlot, patch);
+  if (res && res.state) { S = res.state; render(); }
+  if (res && res.ok) { $("#auto-note").textContent = "ชุดเดียวกับหน้าตั้งค่า AUTO ของเกม"; closeAuto(); }
+  else $("#auto-note").textContent = "บันทึกไม่สำเร็จ — ช่องปิดหรือยังไม่พร้อม";
+});
+$("#auto-modal").addEventListener("click", (e) => {
+  if (e.target.id === "auto-modal") closeAuto();
+});
 document.addEventListener("keydown", (e) => {
-  if (e.key === "Escape" && !$("#sell-modal").hidden) closeSell();
+  if (e.key !== "Escape") return;
+  if (!$("#sell-modal").hidden) closeSell();
+  if (!$("#auto-modal").hidden) closeAuto();
 });
 
 (async () => {
