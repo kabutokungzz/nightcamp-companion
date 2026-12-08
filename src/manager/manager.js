@@ -37,6 +37,12 @@ function segHTML(mode) {
   return items.map(([v, t]) => `<button class="segbtn${mode === v ? " on" : ""}" data-act="gfx" data-mode="${v}">${t}</button>`).join("");
 }
 
+function autoSummary(a) {
+  if (!a) return "—";
+  if (!a.on) return a.fix ? `ซ่อม ≤${a.fixAt}% (ต้องเปิดรอบขาย)` : "รอบขาย/ซ่อม ปิด";
+  return `ซ่อม ${a.fix ? "≤" + a.fixAt + "%" : "ปิด"} · ขายของ${a.buy ? " · ซื้อ ยา " + a.red + "/" + a.blue : ""}`;
+}
+
 function kindOf(slot) {
   if (slot.asleep) return "asleep";
   if (!slot.open) return "closed";
@@ -109,6 +115,16 @@ function chipsHTML(h, memMB) {
     out.push(`<span class="chip ${d.v <= 0 ? "bad" : "warn"}">${d.v <= 0 ? nm + "แตก" : nm + " " + d.v + "%"}</span>`);
   }
   out.push(`<span class="chip ${h.auto ? "good" : ""}">AUTO ${h.auto ? "เปิด" : "ปิด"}</span>`);
+  const a = h.autoSet;
+  if (a) {
+    if (a.on) {
+      out.push(`<span class="chip good">ขายของ</span>`);
+      if (a.fix) out.push(`<span class="chip good">ซ่อม ≤${a.fixAt}%</span>`);
+      if (a.buy) out.push(`<span class="chip">ซื้อ ยา ${a.red}/${a.blue}</span>`);
+    } else if (a.fix) {
+      out.push(`<span class="chip warn">ซ่อม ≤${a.fixAt}% · ต้องเปิดรอบขาย</span>`);
+    }
+  }
   if (h.ch) out.push(`<span class="chip">CH ${esc(h.ch)}${h.rtt != null ? " · " + h.rtt + "ms" : ""}</span>`);
   if (h.coins) out.push(`<span class="chip">เหรียญ ${esc(h.coins)}</span>`);
   if (h.dead) out.push(`<span class="chip bad">ตาย · รอฟื้น</span>`);
@@ -153,6 +169,7 @@ function bodyHTML(slot) {
       <div class="kv"><span>บัญชี</span><b>${esc(st.account || "—")}</b></div>
       <div class="kv"><span>แผนที่</span><b>${esc(st.map || "—")}</b></div>
       <div class="rowline"><span class="hud-label">ภาพ</span><div class="seg">${segHTML(st.gfx)}</div><span class="spacer"></span><button class="btn tiny ghost" data-act="logout" title="ออกจากระบบของช่องนี้ เพื่อสลับบัญชี">ลืมบัญชี</button></div>
+      <div class="rowline"><span class="hud-label">AUTO</span><span class="note">${esc(autoSummary(hero.autoSet))}</span><span class="spacer"></span><button class="btn tiny ghost" data-act="autoset" title="เปิดหน้าตั้งค่า AUTO ของเกม: ซ่อมที่เมือง ขายของ เติมยา">ตั้งค่า AUTO</button></div>
       <div class="bars">
         ${bar("hp", hero.hpPct, `${fmt(hero.hp)} / ${fmt(hero.maxHp)}`)}
         ${bar("sp", hero.spPct, `${fmt(hero.sp)} / ${fmt(hero.maxSp)}`)}
@@ -269,6 +286,7 @@ document.addEventListener("click", (e) => {
   else if (act === "wake") apply(nc.wake(n));
   else if (act === "psave") apply(nc.psave(n, card.querySelector('[data-act="psave"]').textContent.includes("พักจอ")));
   else if (act === "gfx") apply(nc.gfx(n, btn.dataset.mode));
+  else if (act === "autoset") apply(nc.autoset(n));
   else if (act === "logout") { if (confirm("ลืมบัญชีของช่องนี้? ต้องล็อกอินใหม่เพื่อเปลี่ยนบัญชี")) apply(nc.logout(n)); }
   else if (act === "reload") apply(nc.reload(n));
   else if (act === "close") apply(nc.close(n));

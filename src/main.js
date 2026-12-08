@@ -154,6 +154,11 @@ const PROBE_JS = `(() => {
           return { k: b.k, kind: b.kind || "", icon: abs(b.icon), t: b.t || "", title: b.title || "", bad: !!b.bad };
         });
       } catch (e) { /* no buffs row */ }
+      let autoSet = null;
+      try {
+        const S = NC.Auto && NC.Auto.set && NC.Auto.set.sell;
+        if (S) autoSet = { on: !!S.on, fix: !!S.fix, fixAt: Math.round((S.fixAt || 0) * 100), buy: !!S.buy, red: S.red | 0, blue: S.blue | 0, atCamp: !!S.atCamp };
+      } catch (e) { /* the hero still shows */ }
       out.hero = {
         name: h.name, job: h.job, lv: h.lv, jobLv: h.jobLv,
         hp: h.hp, maxHp: h.maxHp, sp: h.sp, maxSp: h.maxSp,
@@ -170,7 +175,8 @@ const PROBE_JS = `(() => {
         dur: dur,
         skills: skills,
         bottles: pots,
-        buffs: buffs
+        buffs: buffs,
+        autoSet: autoSet
       };
     } catch (e) { out.hero = { error: String(e && e.message) }; }
   }
@@ -228,6 +234,8 @@ async function probeSlot(s) {
 
 function setStatus(s, next) {
   const prev = s.status || {};
+  const prevAuto = JSON.stringify((prev.hero && prev.hero.autoSet) || null);
+  const nextAuto = JSON.stringify((next.hero && next.hero.autoSet) || null);
   const changed = prev.kind !== next.kind
     || (prev.hero && next.hero && (prev.hero.lv !== next.hero.lv || prev.hero.name !== next.hero.name))
     || (!prev.hero && next.hero)
@@ -237,11 +245,12 @@ function setStatus(s, next) {
     || prev.badgeBad !== next.badgeBad
     || prev.psave !== next.psave
     || prev.mobileOn !== next.mobileOn
-    || prev.gfx !== next.gfx;
+    || prev.gfx !== next.gfx
+    || prevAuto !== nextAuto;
   s.status = next;
   if (changed) {
     if (next.kind === "game" && next.hero) {
-      log("slot.status", { slot: s.n, kind: next.kind, account: next.account, hero: next.hero.name, lv: next.hero.lv, map: next.map, online: next.online });
+      log("slot.status", { slot: s.n, kind: next.kind, account: next.account, hero: next.hero.name, lv: next.hero.lv, map: next.map, online: next.online, auto: next.hero.autoSet || null });
     } else if (next.kind === "error") {
       logErr("slot.status", { slot: s.n, kind: next.kind, error: next.error });
     } else {
@@ -515,6 +524,26 @@ async function logoutSlot(n) {
   }
 }
 
+// "ตั้งค่า AUTO": opens the game's own AUTO settings window (repair at the blacksmith,
+// selling round, potion refill) so every option is the game's, not a copy of it.
+async function openAutoSet(n) {
+  const s = slots.get(n);
+  if (!s || !s.win || s.win.isDestroyed()) return;
+  focusSlot(n);
+  try {
+    const r = await s.win.webContents.executeJavaScript(
+      `(() => {
+        const A = window.NC && NC.Auto;
+        const g = window.NC && NC.game;
+        if (!A || !A.openSet || !g) return "unsupported";
+        A.openSet(g);
+        return "ok";
+      })()`, true);
+    log("slot.autoset.open", { slot: n, result: r });
+  } catch (e) { warn("slot.autoset.failed", { slot: n, error: String(e && e.message) }); }
+  broadcast();
+}
+
 function snapshot() {
   const list = [];
   const mem = new Map();
@@ -564,6 +593,7 @@ function fixture(list) {
       name: "Apophis", job: "อัศวิน", lv: 86, jobLv: 40, hp: 12345, maxHp: 14320, sp: 800, maxSp: 900,
       hpPct: 86.2, spPct: 88.9, xpPct: 55.7, xpText: "55.73%", jxpText: "12.4%", coins: "1,234,567",
       auto: true, dead: false, sit: false, ch: "3", rtt: 41, pots: { red: 12, blue: 7 },
+      autoSet: { on: true, fix: true, fixAt: 20, buy: true, red: 50, blue: 30, atCamp: false },
       weight: { w: 3120, cap: 4200, pct: 74, band: 1, note: "HP/SP ไม่ฟื้นเอง" },
       dur: [{ slot: "weapon", v: 12 }, { slot: "top", v: 64 }],
       skills: icons.map(([c, k], i) => ({ k: k.toLowerCase(), name: "สกิล " + k, icon: svg(c, k), cd: i === 2 ? 4 : 0, cdText: i === 2 ? "4.2" : "", lv: "Lv" + (i + 1), empty: false, ult: i === 3 })),
@@ -670,6 +700,7 @@ if (!gotLock) {
     ipcMain.handle("nc:slot/wake", (_e, n) => { if (validSlot(n)) wakeSlot(n); return snapshot(); });
     ipcMain.handle("nc:slot/gfx", async (_e, n, mode) => { if (validSlot(n)) await setGfx(n, String(mode || "")); return snapshot(); });
     ipcMain.handle("nc:slot/logout", async (_e, n) => { if (validSlot(n)) await logoutSlot(n); return snapshot(); });
+    ipcMain.handle("nc:slot/autoset", async (_e, n) => { if (validSlot(n)) await openAutoSet(n); return snapshot(); });
     ipcMain.handle("nc:logs", () => { shell.openPath(logDir); return true; });
     ipcMain.handle("nc:quit", () => { quitting = true; app.quit(); return true; });
 
