@@ -36,8 +36,10 @@ app.setName("Night Camp Monitor");
 if (!process.env.NC_LANG) app.commandLine.appendSwitch("lang", "th-TH");
 const userData = app.getPath("userData");
 const logDir = path.join(userData, "logs");
+const sleepDir = path.join(userData, "sleep");
 const stateFile = path.join(userData, "state.json");
 try { fs.mkdirSync(logDir, { recursive: true }); } catch { /* ignore */ }
+try { fs.mkdirSync(sleepDir, { recursive: true }); } catch { /* ignore */ }
 
 const DAY = () => new Date().toISOString().slice(0, 10);
 const stamp = () => new Date().toISOString();
@@ -178,6 +180,15 @@ const PROBE_JS = `(() => {
   return out;
 })()`;
 
+// what a sleeping slot keeps of the page: its tab storage. The partition keeps cookies and
+// localStorage on disk by itself; sessionStorage is this window's own and would be lost.
+const SNAP_JS = `(() => {
+  const ls = {}, ss = {};
+  try { for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); ls[k] = localStorage.getItem(k); } } catch (e) {}
+  try { for (let i = 0; i < sessionStorage.length; i++) { const k = sessionStorage.key(i); ss[k] = sessionStorage.getItem(k); } } catch (e) {}
+  return { ls: ls, ss: ss };
+})()`;
+
 function deriveStatus(r) {
   if (!r) return { kind: "loading" };
   if (r.hero && !r.hero.error) {
@@ -250,7 +261,7 @@ function allowNavigation(url) {
   } catch { return false; }
 }
 
-function createSlot(n, { focus = false } = {}) {
+function createSlot(n, { focus = false, restore = false } = {}) {
   const st = slotState(n);
   const existing = slots.get(n);
   if (existing && existing.win && !existing.win.isDestroyed()) {
@@ -261,6 +272,9 @@ function createSlot(n, { focus = false } = {}) {
   const mobile = !!st.mobile;
   const width = Number(st.w) || (mobile ? 1024 : 1280);
   const height = Number(st.h) || (mobile ? 640 : 800);
+  const snap = path.join(sleepDir, `slot${n}.json`);
+  const args = [`--nc-slot=${n}`, `--nc-mobile=${mobile ? 1 : 0}`];
+  if (restore && fs.existsSync(snap)) args.push(`--nc-restore=${snap}`);
   const win = new BrowserWindow({
     width, height,
     x: Number.isFinite(st.x) ? st.x : undefined,
@@ -273,7 +287,7 @@ function createSlot(n, { focus = false } = {}) {
     webPreferences: {
       partition: `persist:slot${n}`, // cookies + localStorage + sessionStorage per account
       preload: path.join(__dirname, "game-preload.js"),
-      additionalArguments: [`--nc-slot=${n}`, `--nc-mobile=${mobile ? 1 : 0}`],
+      additionalArguments: args,
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: false,
@@ -287,6 +301,7 @@ function createSlot(n, { focus = false } = {}) {
   const s = { n, win, parked: false, mobile, status: { kind: "loading" }, lastProbeErr: 0 };
   slots.set(n, s);
   st.open = true;
+  st.asleep = false;
   saveState();
 
   win.on("page-title-updated", (e) => e.preventDefault()); // the window stays "Night Camp — ช่อง N"
@@ -374,9 +389,43 @@ function reloadSlot(n) {
 }
 
 function closeSlot(n) {
+  const st = slotState(n);
   const s = slots.get(n);
+  if (s && s.win && !s.win.isDestroyed()) { s.win.close(); return; }
+  if (st.asleep) { st.asleep = false; st.open = false; saveState(); log("slot.forget", { slot: n }); broadcast(); }
+}
+
+// "หลับ": keep the page's tab storage on disk, then throw the whole renderer away.
+// The character leaves the world (AUTO stops); waking loads the game again with the
+// same account from the partition, so no password is typed.
+function sleepSlot(n) {
+  const s = slots.get(n);
+  const st = slotState(n);
   if (!s || !s.win || s.win.isDestroyed()) return;
-  s.win.close();
+  (async () => {
+    try {
+      const data = await s.win.webContents.executeJavaScript(SNAP_JS, false);
+      fs.writeFileSync(path.join(sleepDir, `slot${n}.json`), JSON.stringify({ at: Date.now(), ls: data.ls || {}, ss: data.ss || {} }));
+      log("slot.sleep.snapshot", { slot: n, ls: Object.keys((data && data.ls) || {}).length, ss: Object.keys((data && data.ss) || {}).length });
+    } catch (e) {
+      warn("slot.sleep.snapshot.failed", { slot: n, error: String(e && e.message) });
+    }
+    st.asleep = true;
+    st.open = false;
+    saveState();
+    log("slot.sleep", { slot: n });
+    try { s.win.destroy(); } catch (e) { warn("slot.sleep.destroy.failed", { slot: n, error: String(e && e.message) }); }
+    broadcast();
+  })();
+}
+
+function wakeSlot(n) {
+  const st = slotState(n);
+  st.asleep = false;
+  saveState();
+  log("slot.wake.sleep", { slot: n });
+  createSlot(n, { focus: true, restore: true });
+  broadcast();
 }
 
 async function setMobile(n, on) {
@@ -434,7 +483,8 @@ function snapshot() {
       open: !!(s && s.win && !s.win.isDestroyed()),
       parked: !!(s && s.parked),
       mobile: !!st.mobile,
-      status: (s && s.status) || { kind: "closed" },
+      asleep: !!st.asleep,
+      status: (s && s.status) || { kind: st.asleep ? "asleep" : "closed" },
     });
   }
   if (process.env.NC_FIXTURE === "1") fixture(list);
@@ -451,6 +501,7 @@ function fixture(list) {
   first.open = true;
   first.parked = false;
   first.mobile = true;
+  first.asleep = false;
   first.status = {
     kind: "game", account: "demo@nightcamp.app", map: "ค่ายกลางป่า", online: true, badgeBad: false, badge: "",
     mobileOn: true, psave: false,
@@ -474,6 +525,12 @@ function fixture(list) {
       ],
     },
   };
+  const second = list[1];
+  if (second) {
+    second.open = false;
+    second.asleep = true;
+    second.status = { kind: "asleep", account: "alt@nightcamp.app", hero: { name: "Apophis II", lv: 42 } };
+  }
 }
 
 function broadcast() {
@@ -553,20 +610,22 @@ if (!gotLock) {
     ipcMain.handle("nc:slot/close", (_e, n) => { if (validSlot(n)) closeSlot(n); return snapshot(); });
     ipcMain.handle("nc:slot/mobile", async (_e, n, on) => { if (validSlot(n)) await setMobile(n, !!on); return snapshot(); });
     ipcMain.handle("nc:slot/psave", async (_e, n, on) => { if (validSlot(n)) await setPowerSave(n, !!on); return snapshot(); });
+    ipcMain.handle("nc:slot/sleep", (_e, n) => { if (validSlot(n)) sleepSlot(n); return snapshot(); });
+    ipcMain.handle("nc:slot/wake", (_e, n) => { if (validSlot(n)) wakeSlot(n); return snapshot(); });
     ipcMain.handle("nc:logs", () => { shell.openPath(logDir); return true; });
     ipcMain.handle("nc:quit", () => { quitting = true; app.quit(); return true; });
 
     createManager();
 
     const wantOpen = [];
-    for (let n = 1; n <= MAX_SLOTS; n++) if (slotState(n).open) wantOpen.push(n);
+    for (let n = 1; n <= MAX_SLOTS; n++) if (slotState(n).open && !slotState(n).asleep) wantOpen.push(n);
     if (process.env.NC_FIXTURE !== "1") for (const n of wantOpen) createSlot(n);
 
     pollTimer = setInterval(() => { for (const s of slots.values()) probeSlot(s); }, POLL_MS);
 
     if (process.env.NC_SMOKE) {
       const wait = (ms) => new Promise((r) => setTimeout(r, ms));
-      require("./dev-smoke")({ slots, setMobile, parkSlot, log, wait })
+      require("./dev-smoke")({ slots, setMobile, parkSlot, sleepSlot, wakeSlot, log, wait })
         .catch((e) => logErr("smoke.failed", { error: String(e && e.message) }));
     }
   });

@@ -5,6 +5,7 @@ const $ = (sel, root = document) => root.querySelector(sel);
 let S = null;
 const KIND = {
   closed: { t: "ปิดอยู่", c: "" },
+  asleep: { t: "หลับ", c: "" },
   loading: { t: "กำลังโหลด", c: "warn" },
   login: { t: "ยังไม่ล็อกอิน", c: "warn" },
   lobby: { t: "ล็อบบี้", c: "good" },
@@ -27,6 +28,7 @@ function fmt(n) {
 }
 
 function kindOf(slot) {
+  if (slot.asleep) return "asleep";
   if (!slot.open) return "closed";
   const k = slot.status && slot.status.kind;
   return KIND[k] ? k : "loading";
@@ -106,7 +108,7 @@ function chipsHTML(h) {
 
 function sigOf(slot) {
   const st = slot.status || {};
-  return [slot.open, slot.parked, slot.mobile, st.kind, st.account, st.hero && st.hero.name, st.hero && st.hero.lv,
+  return [slot.open, slot.parked, slot.mobile, slot.asleep, st.kind, st.account, st.hero && st.hero.name, st.hero && st.hero.lv,
     st.online, st.badgeBad, st.badge, st.map, st.error, st.psave, st.mobileOn].join("|");
 }
 
@@ -114,6 +116,11 @@ function bodyHTML(slot) {
   const st = slot.status || {};
   const kind = kindOf(slot);
   const hero = st.hero;
+  if (kind === "asleep") {
+    return `<div class="empty"><p>หลับอยู่ · คืนแรมแล้ว</p>
+      <button class="btn primary" data-act="wake">ปลุกช่อง ${slot.n}</button>
+      <p>${hero ? esc(hero.name) + " · Lv " + esc(hero.lv) : "ปลุกแล้วเกมจะต่อบัญชีเดิมให้เอง"}</p></div>`;
+  }
   if (kind === "closed") {
     return `<div class="empty"><p>ยังไม่เปิดจอ</p><button class="btn primary" data-act="open">เปิดช่อง ${slot.n}</button></div>`;
   }
@@ -156,27 +163,36 @@ function cardHTML(slot) {
   const st = slot.status || {};
   const hb = headBadge(slot);
   const dot = kind === "game" ? (st.online === false ? "bad" : "good") : hb.c;
+  const asleep = !!slot.asleep;
   const parked = slot.parked ? `<span class="badge warn">ซ่อนจอ · ยังทำงาน</span>` : "";
   const psave = !!st.psave;
   const canPsave = kind === "game" && !!slot.mobile && !!st.mobileOn;
   const psaveTitle = canPsave || psave ? "โหมดประหยัดพลังงานของเกม (จอมืด · AUTO ยังทำงาน)" : "ต้องเปิด 'มือถือ' ก่อน เกมจึงให้ใช้โหมดนี้";
+  let footer;
+  if (asleep) {
+    footer = `<button class="btn primary grow" data-act="wake">ปลุก</button>
+      <button class="btn danger" data-act="close">ลืมช่องนี้</button>`;
+  } else if (!slot.open) {
+    footer = `<button class="btn primary grow" data-act="open">เปิดช่อง ${slot.n}</button>`;
+  } else {
+    footer = `<button class="btn grow" data-act="focus">โฟกัส</button>
+      <button class="btn ${psave ? "primary" : ""}" data-act="psave" title="${esc(psaveTitle)}" ${(canPsave || psave) ? "" : "disabled"}>${psave ? "ปลุก" : "พักจอ"}</button>
+      <button class="btn" data-act="sleep" title="หลับ: ปิดหน้าจอทิ้ง คืนแรม ตัวละครออกจากเกม · ปลุกแล้วเกมต่อบัญชีเดิมให้">หลับ</button>
+      <button class="btn" data-act="reload">รีโหลด</button>
+      <button class="btn danger" data-act="close">ปิด</button>`;
+  }
   return `<article class="card" data-n="${slot.n}">
     <header>
       <span class="dot ${dot}"></span>
       <span class="slot-name">ช่อง ${slot.n}</span>
       <span class="badge ${hb.c}" data-f="head">${esc(hb.t)}</span>
+      ${asleep ? `<span class="badge">ไม่กินแรม</span>` : ""}
       ${parked}
       <span class="spacer"></span>
-      <button class="btn ghost ${slot.mobile ? "on" : ""}" data-act="mobile" title="สลับ HUD มือถือของเกม (ตั้งค่าเดียวกับ ESC > ตั้งค่า > ปุ่มแบบมือถือ)">มือถือ: ${slot.mobile ? "เปิด" : "ปิด"}</button>
+      <button class="btn ghost ${slot.mobile ? "on" : ""}" data-act="mobile" ${asleep ? "disabled" : ""} title="สลับ HUD มือถือของเกม (ตั้งค่าเดียวกับ ESC > ตั้งค่า > ปุ่มแบบมือถือ)">มือถือ: ${slot.mobile ? "เปิด" : "ปิด"}</button>
     </header>
     <div class="body">${bodyHTML(slot)}</div>
-    <footer>
-      <button class="btn grow" data-act="focus" ${slot.open ? "" : "disabled"}>โฟกัส</button>
-      <button class="btn ${psave ? "primary" : ""}" data-act="psave" title="${esc(psaveTitle)}" ${(canPsave || psave) ? "" : "disabled"}>${psave ? "ปลุก" : "พักจอ"}</button>
-      <button class="btn ${slot.parked ? "primary" : ""}" data-act="park" title="ซ่อนหน้าต่างนี้ (เกมหยุดวาด แต่ยังทำงาน)" ${slot.open ? "" : "disabled"}>${slot.parked ? "แสดง" : "ซ่อน"}</button>
-      <button class="btn" data-act="reload" ${slot.open ? "" : "disabled"}>รีโหลด</button>
-      <button class="btn danger" data-act="close" ${slot.open ? "" : "disabled"}>ปิด</button>
-    </footer>
+    <footer>${footer}</footer>
   </article>`;
 }
 
@@ -218,8 +234,8 @@ function render() {
     }
   }
   const open = S.slots.filter((s) => s.open).length;
-  $("#open-all").disabled = open >= S.slots.length;
-  $("#park-all").disabled = open === 0;
+  $("#open-all").disabled = S.slots.every((s) => s.open);
+  $("#sleep-all").disabled = open === 0;
   $("#meta").textContent = `v${S.app.version} · ${S.app.maxSlots} จอ · ${S.app.gameUrl}`;
 }
 
@@ -238,7 +254,8 @@ document.addEventListener("click", (e) => {
   const nc = window.nc;
   if (act === "open") apply(nc.open(n));
   else if (act === "focus") apply(nc.focus(n));
-  else if (act === "park") apply(nc.park(n, card.querySelector('[data-act="park"]').textContent.includes("ซ่อน")));
+  else if (act === "sleep") apply(nc.sleep(n));
+  else if (act === "wake") apply(nc.wake(n));
   else if (act === "psave") apply(nc.psave(n, card.querySelector('[data-act="psave"]').textContent.includes("พักจอ")));
   else if (act === "reload") apply(nc.reload(n));
   else if (act === "close") apply(nc.close(n));
@@ -247,13 +264,12 @@ document.addEventListener("click", (e) => {
 
 $("#open-all").addEventListener("click", async () => {
   if (!S) return;
-  for (const s of S.slots) if (!s.open) await window.nc.open(s.n);
+  for (const s of S.slots) if (!s.open) await (s.asleep ? window.nc.wake(s.n) : window.nc.open(s.n));
 });
 
-$("#park-all").addEventListener("click", async () => {
+$("#sleep-all").addEventListener("click", async () => {
   if (!S) return;
-  const anyAwake = S.slots.some((s) => s.open && !s.parked);
-  for (const s of S.slots) if (s.open) await window.nc.park(s.n, anyAwake);
+  for (const s of S.slots) if (s.open) await window.nc.sleep(s.n);
 });
 
 $("#logs").addEventListener("click", () => window.nc.openLogs());

@@ -3,7 +3,7 @@
 // Development self-check, only when NC_SMOKE=1:
 //   mobile HUD on/off, park (hide) and wake on slot 1, each result written to the normal log.
 // It is not part of the app's normal path; the manager never calls it.
-module.exports = async function smoke({ slots, setMobile, parkSlot, log, wait }) {
+module.exports = async function smoke({ slots, setMobile, parkSlot, sleepSlot, wakeSlot, log, wait }) {
   const n = 1;
   const s = slots.get(n);
   if (!s) { log("smoke.no-slot", {}); return; }
@@ -24,5 +24,12 @@ module.exports = async function smoke({ slots, setMobile, parkSlot, log, wait })
   parkSlot(n, false);
   await wait(2500);
   log("smoke.wake", { visible: s.win.isVisible(), parked: s.parked });
+  sleepSlot(n);
+  await wait(5000);
+  log("smoke.sleep", { inMap: slots.has(n), win: !!(slots.get(n) && slots.get(n).win) });
+  wakeSlot(n);
+  await wait(16000);
+  const w = slots.get(n);
+  log("smoke.sleep.wake", { open: !!(w && w.win), kind: w && w.status && w.status.kind });
   log("smoke.done", {});
 };
