@@ -264,9 +264,29 @@ function setStatus(s, next) {
     || prev.gfx !== next.gfx
     || prevAuto !== nextAuto;
   s.status = next;
+  // event lines worth analysing later: deaths, AUTO, maps, low HP, worn gear, empty bottles
+  try {
+    const ph = prev.hero, nh = next.hero;
+    if (ph && nh && next.kind === "game") {
+      const who = { slot: s.n, hero: nh.name, lv: nh.lv };
+      if (!ph.dead && nh.dead) log("slot.death", who);
+      if (ph.dead && !nh.dead) log("slot.revive", who);
+      if (!!ph.auto !== !!nh.auto) log("slot.auto.state", { ...who, on: !!nh.auto });
+      if (prev.map !== next.map) log("slot.map", { ...who, map: next.map || "" });
+      const low = 40, back = 50;
+      if (!s.lowHp && nh.hpPct <= low) { s.lowHp = true; log("slot.hp.low", { ...who, hp: nh.hpPct }); }
+      else if (s.lowHp && nh.hpPct >= back) { s.lowHp = false; log("slot.hp.back", { ...who, hp: nh.hpPct }); }
+      const d0 = nh.dur && nh.dur[0] ? nh.dur[0].v : 100, dp = ph.dur && ph.dur[0] ? ph.dur[0].v : 100;
+      if (d0 <= 0 && dp > 0) log("slot.dur.broken", { ...who, piece: nh.dur[0].slot });
+      else if (d0 <= 20 && dp > 20) log("slot.dur.low", { ...who, piece: nh.dur[0].slot, v: d0 });
+      const red = nh.bottles && nh.bottles[0] ? nh.bottles[0].count : null;
+      const pred = ph.bottles && ph.bottles[0] ? ph.bottles[0].count : null;
+      if (red === 0 && pred > 0) log("slot.potion.empty", { ...who, color: "red" });
+    }
+  } catch { /* a log line must never stop the probe */ }
   if (changed) {
     if (next.kind === "game" && next.hero) {
-      log("slot.status", { slot: s.n, kind: next.kind, account: next.account, hero: next.hero.name, lv: next.hero.lv, map: next.map, online: next.online, auto: next.hero.autoSet || null });
+      log("slot.status", { slot: s.n, kind: next.kind, account: next.account, hero: next.hero.name, lv: next.hero.lv, map: next.map, online: next.online, psave: !!next.psave, gfx: next.gfx || "", auto: next.hero.autoSet || null });
     } else if (next.kind === "error") {
       logErr("slot.status", { slot: s.n, kind: next.kind, error: next.error });
     } else {
