@@ -150,6 +150,32 @@ body { display: grid; grid-template-rows: auto 1fr auto; height: 100%; min-heigh
   font: inherit; font-size: 11.5px; padding: 3px 8px; max-width: 170px;
 }
 .btn.tiny { padding: 3px 8px; font-size: 11.5px; border-radius: 8px; }
+
+.modal[hidden] { display: none; }
+.modal {
+  position: fixed; inset: 0; z-index: 50; padding: 24px;
+  background: rgba(8, 6, 16, .66); display: grid; place-items: center;
+}
+.sheet {
+  width: min(580px, 100%); max-height: 88vh; display: flex; flex-direction: column;
+  background: #1a1730; border: 1px solid var(--line); border-radius: 14px; overflow: hidden;
+  box-shadow: 0 20px 60px rgba(0, 0, 0, .5);
+}
+.sheet-head { display: flex; align-items: center; gap: 8px; padding: 12px 14px; border-bottom: 1px solid var(--line); }
+.sheet-body { padding: 12px 14px; overflow-y: auto; display: grid; gap: 9px; }
+.sheet-foot { display: flex; align-items: center; gap: 8px; padding: 10px 14px; border-top: 1px solid var(--line); }
+.sheet-foot .note { font-size: 11px; color: var(--dim); }
+.field { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.field > span { font-size: 12.5px; }
+.field .sel { flex: none; }
+.chk { display: flex; align-items: center; gap: 8px; font-size: 12.5px; cursor: pointer; }
+.chk input { accent-color: #8b7cf6; }
+.grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 14px; }
+.sheet .hint { font-size: 11px; color: var(--dim); }
+.sheet input[type=number] {
+  width: 78px; background: rgba(15, 13, 26, .5); color: var(--ink);
+  border: 1px solid var(--line); border-radius: 8px; font: inherit; font-size: 12px; padding: 4px 6px;
+}
 .icons { display: flex; flex-wrap: wrap; gap: 4px; }
 .ico {
   position: relative; width: 34px; height: 34px; flex: none;

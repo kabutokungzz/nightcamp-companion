@@ -19,6 +19,7 @@ contextBridge.exposeInMainWorld("nc", {
   auto: (n, on) => ipcRenderer.invoke("nc:slot/auto", n, on),
   safety: (n, on) => ipcRenderer.invoke("nc:slot/safety", n, on),
   autocfg: (n, cfg) => ipcRenderer.invoke("nc:slot/autocfg", n, cfg),
+  sellcfg: (n, p) => ipcRenderer.invoke("nc:slot/sellcfg", n, p),
   openLogs: () => ipcRenderer.invoke("nc:logs"),
   logging: (on) => ipcRenderer.invoke("nc:logging", on),
   quit: () => ipcRenderer.invoke("nc:quit"),

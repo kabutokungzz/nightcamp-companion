@@ -49,6 +49,63 @@ function autoModeHTML(a) {
   return `<div class="seg">${it("farm", "ฟาร์ม")}${it("sup", "ซัพ", !a.supportJob)}${it("sf", "ซัพ+ตี", !a.supportJob)}</div>`;
 }
 
+const RAR = { common: "ธรรมดา", rare: "หายาก", epic: "มหากาพย์", legend: "ตำนาน" };
+let sellSlot = 0;
+
+function sellFormHTML(a) {
+  const s = a && a.sell, r = a && a.rules;
+  if (!s || !r) return `<p class="hint">อ่านค่าตั้งของช่องนี้ไม่ครบ (ต้องอยู่ในเกมและโหลด AUTO แล้ว)</p>`;
+  const opt = (v, t, cur) => `<option value="${esc(v)}"${String(cur) === String(v) ? " selected" : ""}>${esc(t)}</option>`;
+  const atPct = Math.round((s.at || 0.65) * 100);
+  const fixPct = Math.round((s.fixAt || 0.2) * 100);
+  const atOpts = [];
+  for (let p = 40; p <= 90; p += 5) atOpts.push(opt(p, p + "%", atPct));
+  const fixOpts = (r.fixAt || [0.1, 0.2, 0.3, 0.5]).map((v) => opt(Math.round(v * 100), Math.round(v * 100) + "%", fixPct)).join("");
+  const sizeOpts = (cur) => (r.potSize || ["auto", "s", "m", "l"])
+    .map((v) => opt(v, v === "auto" ? "อัตโนมัติ" : v === "s" ? "เล็ก" : v === "m" ? "กลาง" : "ใหญ่", cur)).join("");
+  const priceOpts = (r.priceSteps || [0, 5, 10, 20, 50, 100, 200, 500, 1000])
+    .map((v) => opt(v, v === 0 ? "ไม่ขาย" : "≤ " + v, s.matPrice)).join("");
+  const gear = (r.groups || []).map(([k, label]) =>
+    `<label class="field"><span>${esc(label)} (ขายถึง)</span><select class="sel sf-gear" data-g="${esc(k)}">` +
+    opt("", "ไม่ขาย", (s.gearBy || {})[k]) +
+    (r.sellGear || []).filter(Boolean).map((v) => opt(v, RAR[v] || v, (s.gearBy || {})[k])).join("") +
+    `</select></label>`).join("");
+  return `
+    <label class="chk"><input type="checkbox" id="sf-on" ${s.on ? "checked" : ""}> รอบขายอัตโนมัติ (เดินไปขายแล้วกลับมาฟาร์ม)</label>
+    <label class="field"><span>เริ่มขายเมื่อน้ำหนักถึง</span><select class="sel" id="sf-at">${atOpts.join("")}</select></label>
+    <label class="chk"><input type="checkbox" id="sf-atcamp" ${s.atCamp ? "checked" : ""}> ขายทุกครั้งที่กลับแคมป์</label>
+    <label class="chk"><input type="checkbox" id="sf-fix" ${s.fix ? "checked" : ""}> ซ่อมของที่ป๋าหมูหริ่งเมื่อความทนเหลือ</label>
+    <label class="field"><span>เกณฑ์ซ่อม</span><select class="sel" id="sf-fixat">${fixOpts}</select></label>
+    <label class="chk"><input type="checkbox" id="sf-keep" ${s.keepLuck ? "checked" : ""}> เก็บของ luck ท็อป ไม่ขาย</label>
+    <label class="chk"><input type="checkbox" id="sf-matauto" ${s.matAuto ? "checked" : ""}> ขายมัตถุดิบราคาถูกอัตโนมัติ</label>
+    <label class="field"><span>ขายมัตถุดิบที่ราคา</span><select class="sel" id="sf-matprice">${priceOpts}</select></label>
+    <label class="chk"><input type="checkbox" id="sf-buy" ${s.buy ? "checked" : ""}> ซื้อยาเติมระหว่างรอบขาย</label>
+    <div class="grid2">
+      <label class="field"><span>ยาแดง (เม็ด)</span><input type="number" id="sf-red" min="0" max="300" step="10" value="${s.red | 0}"></label>
+      <label class="field"><span>ขนาด</span><select class="sel" id="sf-redsize">${sizeOpts(s.redSize)}</select></label>
+      <label class="field"><span>ยาฟ้า (เม็ด)</span><input type="number" id="sf-blue" min="0" max="300" step="10" value="${s.blue | 0}"></label>
+      <label class="field"><span>ขนาด</span><select class="sel" id="sf-bluesize">${sizeOpts(s.blueSize)}</select></label>
+    </div>
+    <div class="hint">เกราะ: ขายชิ้นที่ไม่สวมและเกรดไม่เกินที่เลือก (legend ไม่ถูกขายอัตโนมัติ)</div>
+    ${gear}`;
+}
+
+function openSell(n) {
+  const slot = S && S.slots.find((x) => x.n === n);
+  const hero = slot && slot.status && slot.status.hero;
+  const a = hero && hero.autoSet;
+  if (!a) return;
+  sellSlot = n;
+  $("#sell-slot").textContent = `ช่อง ${n}`;
+  $("#sell-body").innerHTML = sellFormHTML(a);
+  $("#sell-modal").hidden = false;
+}
+
+function closeSell() {
+  sellSlot = 0;
+  $("#sell-modal").hidden = true;
+}
+
 function followHTML(a) {
   const list = a.party || [];
   const cur = a.supLock || "";
@@ -152,7 +209,7 @@ function sigOf(slot) {
   const a = st.hero && st.hero.autoSet;
   return [slot.open, slot.parked, slot.mobile, slot.asleep, slot.safety, st.kind, st.account, st.hero && st.hero.name, st.hero && st.hero.lv,
     st.hero && st.hero.auto, st.online, st.badgeBad, st.badge, st.map, st.error, st.psave, st.mobileOn, st.gfx,
-    a ? [a.mode, a.supFight, a.supLock, (a.party || []).map((p) => p.key).join(",")].join(":") : ""].join("|");
+    a ? [a.mode, a.supFight, a.supLock, (a.party || []).map((p) => p.key).join(","), a.on, a.fix, a.fixAt, a.buy, a.red, a.blue, a.at].join(":") : ""].join("|");
 }
 
 function bodyHTML(slot) {
@@ -186,7 +243,7 @@ function bodyHTML(slot) {
       <div class="kv"><span>บัญชี</span><b>${esc(st.account || "—")}</b></div>
       <div class="kv"><span>แผนที่</span><b>${esc(st.map || "—")}</b></div>
       <div class="rowline"><span class="hud-label">ภาพ</span><div class="seg">${segHTML(st.gfx)}</div><span class="spacer"></span><button class="btn tiny ghost" data-act="logout" title="ออกจากระบบของช่องนี้ เพื่อสลับบัญชี">ลืมบัญชี</button></div>
-      <div class="rowline"><span class="hud-label">AUTO</span><span class="note">${esc(autoSummary(hero.autoSet))}</span><span class="spacer"></span><button class="btn tiny ${hero.auto ? "on" : ""}" data-act="auto" title="เปิด/ปิดออโต้ฟาร์ม (เหมือนกด Z)">AUTO: ${hero.auto ? "เปิด" : "ปิด"}</button><button class="btn tiny ${slot.safety ? "on" : ""}" data-act="safety" title="HP ≤40% หรือ SP ≤20% ให้ดื่มยาให้เอง (ตัวซัพเดินตามแล้วไม่ดื่มยา)">ยา: ${slot.safety ? "เปิด" : "ปิด"}</button><button class="btn tiny ghost" data-act="autoset" title="เปิดหน้าตั้งค่า AUTO ของเกม: ซ่อมที่เมือง ขายของ เติมยา">ตั้งค่า</button></div>
+      <div class="rowline"><span class="hud-label">AUTO</span><span class="note">${esc(autoSummary(hero.autoSet))}</span><span class="spacer"></span><button class="btn tiny ${hero.auto ? "on" : ""}" data-act="auto" title="เปิด/ปิดออโต้ฟาร์ม (เหมือนกด Z)">AUTO: ${hero.auto ? "เปิด" : "ปิด"}</button><button class="btn tiny ${slot.safety ? "on" : ""}" data-act="safety" title="HP ≤40% หรือ SP ≤20% ให้ดื่มยาให้เอง (ตัวซัพเดินตามแล้วไม่ดื่มยา)">ยา: ${slot.safety ? "เปิด" : "ปิด"}</button><button class="btn tiny ghost" data-act="sell" title="ตั้งค่าขายของ/ซื้อยา/ซ่อม จากหน้านี้">ขาย/ซื้อ</button><button class="btn tiny ghost" data-act="autoset" title="เปิดหน้าตั้งค่า AUTO ของเกม: ซ่อมที่เมือง ขายของ เติมยา">ตั้งค่า</button></div>
       ${hero.autoSet ? `<div class="rowline"><span class="hud-label">โหมด</span>${autoModeHTML(hero.autoSet)}<span class="spacer"></span>${hero.autoSet.mode === "support" ? followHTML(hero.autoSet) : ""}</div>` : ""}
       <div class="bars">
         ${bar("hp", hero.hpPct, `${fmt(hero.hp)} / ${fmt(hero.maxHp)}`)}
@@ -318,6 +375,7 @@ document.addEventListener("click", (e) => {
   else if (act === "psave") apply(nc.psave(n, card.querySelector('[data-act="psave"]').textContent.includes("พักจอ")));
   else if (act === "gfx") apply(nc.gfx(n, btn.dataset.mode));
   else if (act === "autoset") apply(nc.autoset(n));
+  else if (act === "sell") openSell(n);
   else if (act === "auto") apply(nc.auto(n, !btn.textContent.includes("เปิด")));
   else if (act === "safety") apply(nc.safety(n, !btn.textContent.includes("เปิด")));
   else if (act === "automode") {
@@ -344,6 +402,39 @@ $("#logs").addEventListener("click", () => window.nc.openLogs());
 
 $("#logging").addEventListener("click", () => {
   if (S) window.nc.logging(!S.app.logging);
+});
+
+$("#sell-close").addEventListener("click", closeSell);
+$("#sell-cancel").addEventListener("click", closeSell);
+$("#sell-save").addEventListener("click", () => {
+  if (!sellSlot) return;
+  const g = (id) => $("#" + id);
+  if (!g("sf-on")) { closeSell(); return; }
+  const patch = {
+    on: g("sf-on").checked,
+    at: Number(g("sf-at").value),
+    atCamp: g("sf-atcamp").checked,
+    fix: g("sf-fix").checked,
+    fixAt: Number(g("sf-fixat").value),
+    keepLuck: g("sf-keep").checked,
+    matAuto: g("sf-matauto").checked,
+    matPrice: Number(g("sf-matprice").value),
+    buy: g("sf-buy").checked,
+    red: Number(g("sf-red").value),
+    redSize: g("sf-redsize").value,
+    blue: Number(g("sf-blue").value),
+    blueSize: g("sf-bluesize").value,
+    gearBy: {},
+  };
+  for (const sel of document.querySelectorAll("#sell-body .sf-gear")) patch.gearBy[sel.dataset.g] = sel.value;
+  apply(window.nc.sellcfg(sellSlot, patch));
+  closeSell();
+});
+$("#sell-modal").addEventListener("click", (e) => {
+  if (e.target.id === "sell-modal") closeSell();
+});
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && !$("#sell-modal").hidden) closeSell();
 });
 
 (async () => {

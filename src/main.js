@@ -176,7 +176,21 @@ const PROBE_JS = `(() => {
           autoSet = {
             on: !!S.on, fix: !!S.fix, fixAt: Math.round((S.fixAt || 0) * 100), buy: !!S.buy, red: S.red | 0, blue: S.blue | 0, atCamp: !!S.atCamp,
             mode: A.mode === "support" ? "support" : "farm", supFight: !!A.supFight, supLock: A.supLock || "",
-            supportJob: !!(NC.isSupportJob && NC.isSupportJob(p.job)), party: party
+            supportJob: !!(NC.isSupportJob && NC.isSupportJob(p.job)), party: party,
+            sell: {
+              on: !!S.on, at: S.at, atCamp: !!S.atCamp, fix: !!S.fix, fixAt: S.fixAt, keepLuck: !!S.keepLuck,
+              matAuto: !!S.matAuto, matPrice: S.matPrice | 0, buy: !!S.buy, red: S.red | 0, blue: S.blue | 0,
+              redSize: S.redSize || "auto", blueSize: S.blueSize || "auto", gearBy: S.gearBy || {}
+            },
+            rules: (function () {
+              const R = NC.AutoPremium && NC.AutoPremium.RULES;
+              if (!R) return null;
+              return {
+                sellAt: { min: R.sellAt.min, max: R.sellAt.max, step: R.sellAt.step },
+                fixAt: R.fixAt, potSize: R.potSize, potMax: R.potMax, potStepN: R.potStepN, priceSteps: R.priceSteps,
+                groups: (R.groups || []).map(function (g) { return [g[0], g[1]]; }), sellGear: R.sellGear
+              };
+            })()
           };
         }
       } catch (e) { /* the hero still shows */ }
@@ -668,6 +682,47 @@ function maybeSafety(s) {
     .catch(() => { /* the next probe tries again */ });
 }
 
+// the AUTO sell round's settings (weight line, repair, potion refill, what gear may go)
+const GEAR_GROUPS = ["weapon", "hat", "top", "pants", "cape", "shield", "acc", "glasses"];
+const GEAR_VALUES = ["", "common", "rare", "epic"];
+async function setSellCfg(n, p) {
+  const s = slots.get(n);
+  if (!s || !s.win || s.win.isDestroyed() || !p || typeof p !== "object") return;
+  const patch = {};
+  if (typeof p.on === "boolean") patch.on = p.on;
+  if (Number.isFinite(p.at)) patch.at = Math.max(40, Math.min(90, Math.round(p.at / 5) * 5)) / 100;
+  if (typeof p.atCamp === "boolean") patch.atCamp = p.atCamp;
+  if (typeof p.fix === "boolean") patch.fix = p.fix;
+  if (Number.isFinite(p.fixAt) && [10, 20, 30, 50].includes(Math.round(p.fixAt))) patch.fixAt = Math.round(p.fixAt) / 100;
+  if (typeof p.keepLuck === "boolean") patch.keepLuck = p.keepLuck;
+  if (typeof p.matAuto === "boolean") patch.matAuto = p.matAuto;
+  if ([0, 5, 10, 20, 50, 100, 200, 500, 1000].includes(p.matPrice)) patch.matPrice = p.matPrice;
+  if (typeof p.buy === "boolean") patch.buy = p.buy;
+  if (Number.isFinite(p.red)) patch.red = Math.max(0, Math.min(300, Math.round(p.red / 10) * 10));
+  if (Number.isFinite(p.blue)) patch.blue = Math.max(0, Math.min(300, Math.round(p.blue / 10) * 10));
+  if (["auto", "s", "m", "l"].includes(p.redSize)) patch.redSize = p.redSize;
+  if (["auto", "s", "m", "l"].includes(p.blueSize)) patch.blueSize = p.blueSize;
+  if (p.gearBy && typeof p.gearBy === "object") {
+    patch.gearBy = {};
+    for (const g of GEAR_GROUPS) if (GEAR_VALUES.includes(p.gearBy[g])) patch.gearBy[g] = p.gearBy[g];
+  }
+  if (!Object.keys(patch).length) return;
+  try {
+    const r = await s.win.webContents.executeJavaScript(
+      `(() => {
+        const A = window.NC && NC.Auto, S = A && A.set, sell = S && S.sell;
+        if (!sell) return "unsupported";
+        const P = ${JSON.stringify(patch)};
+        for (const k in P) if (k !== "gearBy") sell[k] = P[k];
+        if (P.gearBy) sell.gearBy = Object.assign({}, sell.gearBy, P.gearBy);
+        if (A.saveSet) A.saveSet();
+        return { on: !!sell.on, at: sell.at, fix: !!sell.fix, fixAt: sell.fixAt, red: sell.red | 0, blue: sell.blue | 0 };
+      })()`, true);
+    log("slot.sellcfg", { slot: n, patch: patch, result: r });
+  } catch (e) { warn("slot.sellcfg.failed", { slot: n, error: String(e && e.message) }); }
+  broadcast();
+}
+
 function snapshot() {
   const list = [];
   const mem = new Map();
@@ -723,6 +778,17 @@ function fixture(list) {
         on: true, fix: true, fixAt: 20, buy: true, red: 50, blue: 30, atCamp: false,
         mode: "support", supFight: true, supLock: "p2", supportJob: true,
         party: [{ key: "p1", name: "Apophis", leader: true }, { key: "p2", name: "Mika", leader: false }],
+        sell: {
+          on: true, at: 0.65, atCamp: false, fix: true, fixAt: 0.2, keepLuck: false, matAuto: true, matPrice: 50,
+          buy: true, red: 50, blue: 30, redSize: "auto", blueSize: "auto",
+          gearBy: { weapon: "common", hat: "common", top: "", pants: "", cape: "", shield: "", acc: "", glasses: "" },
+        },
+        rules: {
+          sellAt: { min: 0.4, max: 0.9, step: 0.05 }, fixAt: [0.1, 0.2, 0.3, 0.5], potSize: ["auto", "s", "m", "l"],
+          potMax: 300, potStepN: 10, priceSteps: [0, 5, 10, 20, 50, 100, 200, 500, 1000],
+          groups: [["weapon", "อาวุธ"], ["hat", "หมวก"], ["top", "เสื้อ"], ["pants", "กางเกง / รองเท้า"], ["cape", "ผ้าคลุม"], ["shield", "โล่"], ["acc", "เครื่องประดับ"], ["glasses", "แว่น"]],
+          sellGear: ["", "common", "rare", "epic"],
+        },
       },
       weight: { w: 3120, cap: 4200, pct: 74, band: 1, note: "HP/SP ไม่ฟื้นเอง" },
       dur: [{ slot: "weapon", v: 12 }, { slot: "top", v: 64 }],
@@ -784,6 +850,11 @@ function createManager() {
     if (process.env.NC_SHOT) {
       setTimeout(async () => {
         try {
+          if (process.env.NC_SHOT_MODAL) {
+            await managerWin.webContents.executeJavaScript(
+              `(() => { const b = document.querySelector('[data-act="sell"]'); if (b) b.click(); })()`, true);
+            await new Promise((r) => setTimeout(r, 400));
+          }
           const img = await managerWin.webContents.capturePage();
           fs.writeFileSync(process.env.NC_SHOT, img.toPNG());
           log("dev.shot", { file: process.env.NC_SHOT });
@@ -835,6 +906,10 @@ if (!gotLock) {
     ipcMain.handle("nc:slot/safety", (_e, n, on) => { if (validSlot(n)) setSafety(n, !!on); return snapshot(); });
     ipcMain.handle("nc:slot/autocfg", async (_e, n, cfg) => {
       if (validSlot(n) && cfg && typeof cfg === "object") await setAutoCfg(n, cfg);
+      return snapshot();
+    });
+    ipcMain.handle("nc:slot/sellcfg", async (_e, n, p) => {
+      if (validSlot(n) && p && typeof p === "object") await setSellCfg(n, p);
       return snapshot();
     });
     ipcMain.handle("nc:logs", () => { shell.openPath(logDir); return true; });
