@@ -38,6 +38,30 @@
     <span id="meta" class="meta"></span>
   </footer>
 
+  <div class="modal" id="creds-modal" hidden>
+    <div class="sheet" style="width:min(480px,100%)">
+      <header class="sheet-head">
+        <b>บัญชีที่จำไว้</b>
+        <span class="badge" id="creds-slot"></span>
+        <span class="spacer"></span>
+        <button class="btn ghost" id="creds-close">ปิด</button>
+      </header>
+      <div class="sheet-body">
+        <label class="field"><span>ผู้ใช้ / อีเมล</span><input type="text" id="cred-user" autocomplete="off" spellcheck="false"></label>
+        <label class="field"><span>รหัสผ่าน</span><input type="password" id="cred-pass" autocomplete="new-password" spellcheck="false"></label>
+        <label class="chk"><input type="checkbox" id="cred-show"> แสดงรหัสผ่าน</label>
+        <div class="hint">เก็บในเครื่องนี้แบบเข้ารหัส DPAPI (ไม่ลง log) · ใช้จำว่าจอไหนใช้บัญชีอะไร</div>
+        <div class="hint" id="creds-note"></div>
+      </div>
+      <footer class="sheet-foot">
+        <button class="btn danger" id="creds-clear">ลบที่จำไว้</button>
+        <span class="spacer"></span>
+        <button class="btn" id="creds-cancel">ยกเลิก</button>
+        <button class="btn primary" id="creds-save">บันทึก</button>
+      </footer>
+    </div>
+  </div>
+
   <div class="modal" id="auto-modal" hidden>
     <div class="sheet">
       <header class="sheet-head">

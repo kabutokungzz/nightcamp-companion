@@ -92,7 +92,7 @@ function sellFormHTML(a) {
 }
 
 function syncModal() {
-  const any = !$("#sell-modal").hidden || !$("#auto-modal").hidden;
+  const any = !$("#sell-modal").hidden || !$("#auto-modal").hidden || !$("#creds-modal").hidden;
   for (const el of [document.querySelector(".top"), $("#slots")]) if (el) el.inert = any;
 }
 
@@ -208,6 +208,31 @@ function closeAuto() {
   syncModal();
 }
 
+let credsSlot = 0;
+async function openCreds(n) {
+  closeSell();
+  closeAuto();
+  credsSlot = n;
+  $("#creds-slot").textContent = `ช่อง ${n}`;
+  $("#cred-user").value = "";
+  $("#cred-pass").value = "";
+  $("#cred-show").checked = false;
+  $("#cred-pass").type = "password";
+  $("#creds-note").textContent = "";
+  $("#creds-modal").hidden = false;
+  syncModal();
+  const c = await window.nc.credsGet(n);
+  if (credsSlot !== n) return;
+  $("#cred-user").value = (c && c.user) || "";
+  $("#cred-pass").value = (c && c.pass) || "";
+}
+
+function closeCreds() {
+  credsSlot = 0;
+  $("#creds-modal").hidden = true;
+  syncModal();
+}
+
 function kindOf(slot) {
   if (slot.asleep) return "asleep";
   if (!slot.open) return "closed";
@@ -271,7 +296,10 @@ function buffsHTML(h) {
 
 function chipsHTML(h, memMB) {
   const out = [];
-  if (memMB > 0) out.push(`<span class="chip" title="หน่วยความจำของหน้าจอนี้ (working set)">RAM ${fmtMB(memMB)}</span>`);
+  if (memMB > 0) {
+    out.push(`<span class="chip" title="หน่วยความจำของหน้าจอนี้ (working set)">RAM ${fmtMB(memMB)}</span>`);
+    out.push(`<button class="chip btn-chip" data-act="trim" title="บีบ working set ลง standby/pagefile — Task Manager ลดลง แต่กลับมาเล่นอาจสะดุด">บีบแรม</button>`);
+  }
   const w = h.weight;
   if (w && w.cap > 0) {
     const tone = w.band >= 4 ? "bad" : w.band >= 2 ? "warn" : "";
@@ -321,7 +349,11 @@ function bodyHTML(slot) {
     return `<div class="empty"><p>ยังไม่เปิดจอ</p><button class="btn primary" data-act="open">เปิดช่อง ${slot.n}</button></div>`;
   }
   if (kind === "login") {
-    return `<div class="empty"><p>ยังไม่ล็อกอิน</p><button class="btn primary" data-act="focus">ไปที่จอเพื่อล็อกอิน</button><p>${esc(st.account || "")}</p></div>`;
+    return `<div class="empty"><p>ยังไม่ล็อกอิน</p>
+      <button class="btn primary" data-act="focus">ไปที่จอเพื่อล็อกอิน</button>
+      <p>${esc(st.account || "")}</p>
+      <p class="hint">บัญชีที่จำ: ${esc(slot.savedUser || "—")}</p>
+      <button class="btn tiny ghost" data-act="creds">บัญชีที่จำไว้</button></div>`;
   }
   if (kind === "intro") {
     return `<div class="empty"><p>หน้าแรก / กำลังโหลดเกม…</p></div>`;
@@ -329,7 +361,7 @@ function bodyHTML(slot) {
   if (kind === "lobby") {
     return `<div class="who"><b>${esc(st.account || "ล็อบบี้")}</b></div>
       <div class="kv"><span>สถานะ</span><b>เลือกตัวละคร / เข้าเล่น</b></div>
-      <div class="rowline"><span class="hud-label">บัญชี</span><span class="spacer"></span><button class="btn tiny ghost" data-act="logout">ลืมบัญชี</button></div>`;
+      <div class="rowline"><span class="hud-label">บัญชี</span><span class="spacer"></span><button class="btn tiny ghost" data-act="creds">บัญชี…</button><button class="btn tiny ghost" data-act="logout">ลืมบัญชี</button></div>`;
   }
   if (kind === "error") {
     return `<div class="empty"><p>หน้าจอมีปัญหา</p><button class="btn" data-act="reload">รีโหลดจอ</button></div>`;
@@ -338,7 +370,7 @@ function bodyHTML(slot) {
     return `<div class="who"><b>${esc(hero.name)}</b><span>Lv ${esc(hero.lv)} · ${esc(hero.job)}</span></div>
       <div class="kv"><span>บัญชี</span><b>${esc(st.account || "—")}</b></div>
       <div class="kv"><span>แผนที่</span><b>${esc(st.map || "—")}</b></div>
-      <div class="rowline"><span class="hud-label">ภาพ</span><div class="seg">${segHTML(st.gfx)}</div><span class="spacer"></span><button class="btn tiny ghost" data-act="logout" title="ออกจากระบบของช่องนี้ เพื่อสลับบัญชี">ลืมบัญชี</button></div>
+      <div class="rowline"><span class="hud-label">ภาพ</span><div class="seg">${segHTML(st.gfx)}</div><span class="spacer"></span><button class="btn tiny ghost" data-act="creds" title="จำ/ดูบัญชีของช่องนี้">บัญชี…</button><button class="btn tiny ghost" data-act="logout" title="ออกจากระบบของช่องนี้ เพื่อสลับบัญชี">ลืมบัญชี</button></div>
       <div class="rowline"><span class="hud-label">AUTO</span><span class="note">${esc(autoSummary(hero.autoSet))}</span><span class="spacer"></span><button class="btn tiny ${hero.auto ? "on" : ""}" data-act="auto" title="เปิด/ปิดออโต้ฟาร์ม (เหมือนกด Z)">AUTO: ${hero.auto ? "เปิด" : "ปิด"}</button><button class="btn tiny ${slot.safety ? "on" : ""}" data-act="safety" title="HP ≤40% หรือ SP ≤20% ให้ดื่มยาให้เอง (ตัวซัพเดินตามแล้วไม่ดื่มยา)">ยา: ${slot.safety ? "เปิด" : "ปิด"}</button><button class="btn tiny ghost" data-act="autocfg" title="ตั้งค่า AUTO ทั้งชุดจากหน้านี้ (ฟาร์ม/ยา/หยุด/ซัพ)">AUTO…</button><button class="btn tiny ghost" data-act="sell" title="ตั้งค่าขายของ/ซื้อยา/ซ่อม จากหน้านี้">ขาย/ซื้อ</button><button class="btn tiny ghost" data-act="autoset" title="เปิดหน้าตั้งค่า AUTO ของเกม: ซ่อมที่เมือง ขายของ เติมยา">ในเกม</button></div>
       ${hero.autoSet ? `<div class="rowline"><span class="hud-label">โหมด</span>${autoModeHTML(hero.autoSet)}<span class="spacer"></span>${followHTML(hero.autoSet)}</div>` : ""}
       <div class="bars">
@@ -477,6 +509,8 @@ document.addEventListener("click", (e) => {
   else if (act === "autoset") apply(nc.autoset(n));
   else if (act === "sell") openSell(n);
   else if (act === "autocfg") openAuto(n);
+  else if (act === "trim") apply(nc.trim(n));
+  else if (act === "creds") openCreds(n);
   else if (act === "auto") apply(nc.auto(n, !btn.textContent.includes("เปิด")));
   else if (act === "safety") apply(nc.safety(n, !btn.textContent.includes("เปิด")));
   else if (act === "automode") {
@@ -590,10 +624,34 @@ $("#auto-save").addEventListener("click", async () => {
 $("#auto-modal").addEventListener("click", (e) => {
   if (e.target.id === "auto-modal") closeAuto();
 });
+
+$("#creds-close").addEventListener("click", closeCreds);
+$("#creds-cancel").addEventListener("click", closeCreds);
+$("#creds-save").addEventListener("click", async () => {
+  if (!credsSlot) return;
+  const n = credsSlot;
+  const res = await window.nc.credsSet(n, $("#cred-user").value.trim(), $("#cred-pass").value);
+  if (res && res.state) { S = res.state; render(); }
+  if (res && res.ok) { closeCreds(); return; }
+  $("#creds-note").textContent = "บันทึกไม่สำเร็จ (เครื่องนี้เข้ารหัสไม่ได้)";
+});
+$("#creds-clear").addEventListener("click", async () => {
+  if (!credsSlot) return;
+  const res = await window.nc.credsClear(credsSlot);
+  if (res && res.state) { S = res.state; render(); }
+  closeCreds();
+});
+$("#cred-show").addEventListener("change", () => {
+  $("#cred-pass").type = $("#cred-show").checked ? "text" : "password";
+});
+$("#creds-modal").addEventListener("click", (e) => {
+  if (e.target.id === "creds-modal") closeCreds();
+});
 document.addEventListener("keydown", (e) => {
   if (e.key !== "Escape") return;
   if (!$("#sell-modal").hidden) closeSell();
   if (!$("#auto-modal").hidden) closeAuto();
+  if (!$("#creds-modal").hidden) closeCreds();
 });
 
 (async () => {

@@ -11,7 +11,8 @@
 //    switch as ESC > ตั้งค่า > ปุ่มแบบมือถือ
 //  - every action and every state change goes to companion-<day>.log + .jsonl
 
-const { app, BrowserWindow, ipcMain, Menu, shell, screen, session } = require("electron");
+const { app, BrowserWindow, ipcMain, Menu, shell, screen, session, safeStorage } = require("electron");
+const { execFile } = require("node:child_process");
 const path = require("node:path");
 const fs = require("node:fs");
 
@@ -39,7 +40,22 @@ const userData = app.getPath("userData");
 const logDir = path.join(userData, "logs");
 const sleepDir = path.join(userData, "sleep");
 const stateFile = path.join(userData, "state.json");
+const credsFile = path.join(userData, "creds.json");
 try { fs.mkdirSync(sleepDir, { recursive: true }); } catch { /* ignore */ }
+
+// slot -> { user, pass (DPAPI base64) }; the password never leaves this machine and is
+// never written to the log
+let credsCache = {};
+function loadCreds() {
+  try {
+    const raw = JSON.parse(fs.readFileSync(credsFile, "utf8"));
+    credsCache = raw && typeof raw === "object" ? raw : {};
+  } catch { credsCache = {}; }
+  return credsCache;
+}
+function saveCreds() {
+  try { fs.writeFileSync(credsFile, JSON.stringify(credsCache)); } catch { /* ignore */ }
+}
 
 const DAY = () => new Date().toISOString().slice(0, 10);
 const stamp = () => new Date().toISOString();
@@ -946,6 +962,41 @@ async function setSellCfg(n, p) {
   } catch (e) { warn("slot.sellcfg.failed", { slot: n, error: String(e && e.message) }); return false; }
 }
 
+// "บีบแรม": EmptyWorkingSet on the slot's renderer. The Task Manager number drops
+// (pages move to standby/pagefile) but the commit stays; the game may stutter when
+// it touches them again. Manual only, never automatic.
+function memOfPid(pid) {
+  try {
+    const m = app.getAppMetrics().find((x) => x.pid === pid);
+    return m ? Math.round(((m.memory && m.memory.workingSetSize) || 0) / 1024) : 0;
+  } catch { return 0; }
+}
+
+async function trimSlot(n) {
+  const s = slots.get(n);
+  if (!s || !s.win || s.win.isDestroyed()) return false;
+  let pid = 0;
+  try { pid = s.win.webContents.getOSProcessId(); } catch { pid = 0; }
+  if (!pid) return false;
+  const before = memOfPid(pid);
+  const script = `Add-Type -Name W -Namespace N -MemberDefinition '[DllImport("psapi.dll")] public static extern bool EmptyWorkingSet(IntPtr h);'; $p = Get-Process -Id ${pid} -ErrorAction SilentlyContinue; if ($p) { [void][N.W]::EmptyWorkingSet($p.Handle) }`;
+  try {
+    await new Promise((resolve, reject) => execFile(
+      "powershell.exe",
+      ["-NoProfile", "-NonInteractive", "-Command", script],
+      { windowsHide: true, timeout: 8000 },
+      (e) => (e ? reject(e) : resolve())
+    ));
+  } catch (e) {
+    warn("slot.trim.failed", { slot: n, error: String(e && e.message) });
+    return false;
+  }
+  const after = memOfPid(pid);
+  log("slot.trim", { slot: n, before: before, after: after });
+  broadcast();
+  return true;
+}
+
 function snapshot() {
   const list = [];
   const mem = new Map();
@@ -969,6 +1020,7 @@ function snapshot() {
       mobile: !!st.mobile,
       asleep: !!st.asleep,
       safety: !!st.safety,
+      savedUser: (credsCache[n] && credsCache[n].user) || "",
       memMB: (pid && mem.get(pid)) || 0,
       status: (s && s.status) || { kind: st.asleep ? "asleep" : "closed" },
     });
@@ -1080,7 +1132,7 @@ function createManager() {
       setTimeout(async () => {
         try {
           if (process.env.NC_SHOT_MODAL) {
-            const act = process.env.NC_SHOT_MODAL === "auto" ? "autocfg" : "sell";
+            const act = process.env.NC_SHOT_MODAL === "auto" ? "autocfg" : process.env.NC_SHOT_MODAL === "creds" ? "creds" : "sell";
             await managerWin.webContents.executeJavaScript(
               `(() => { const b = document.querySelector('[data-act="${act}"]'); if (b) b.click(); })()`, true);
             await new Promise((r) => setTimeout(r, 400));
@@ -1117,6 +1169,7 @@ if (!gotLock) {
   app.whenReady().then(() => {
     Menu.setApplicationMenu(null);
     loadState();
+    loadCreds();
     log("app.start", { version: app.getVersion(), gameUrl: GAME_URL, maxSlots: MAX_SLOTS, logDir, electron: process.versions.electron });
 
     ipcMain.handle("nc:state", () => snapshot());
@@ -1147,6 +1200,42 @@ if (!gotLock) {
       let ok = false;
       if (validSlot(n) && p && typeof p === "object") ok = await setSellCfg(n, p);
       return { ok, state: snapshot() };
+    });
+    ipcMain.handle("nc:slot/trim", async (_e, n) => {
+      let ok = false;
+      if (validSlot(n)) ok = await trimSlot(n);
+      return { ok, state: snapshot() };
+    });
+    ipcMain.handle("nc:creds/get", (_e, n) => {
+      if (!validSlot(n)) return { user: "", pass: "" };
+      const c = credsCache[n];
+      if (!c) return { user: "", pass: "" };
+      let pass = "";
+      try { if (c.pass) pass = safeStorage.decryptString(Buffer.from(c.pass, "base64")); } catch { pass = ""; }
+      return { user: c.user || "", pass: pass };
+    });
+    ipcMain.handle("nc:creds/set", (_e, n, user, pass) => {
+      if (!validSlot(n)) return { ok: false };
+      let enc = "";
+      if (pass) {
+        try {
+          if (!safeStorage.isEncryptionAvailable()) return { ok: false, why: "no-dpapi" };
+          enc = safeStorage.encryptString(String(pass)).toString("base64");
+        } catch { return { ok: false, why: "encrypt" }; }
+      }
+      credsCache[n] = { user: String(user || "").slice(0, 160), pass: enc, at: Date.now() };
+      saveCreds();
+      log("creds.saved", { slot: n, hasPass: !!enc });
+      broadcast();
+      return { ok: true, state: snapshot() };
+    });
+    ipcMain.handle("nc:creds/clear", (_e, n) => {
+      if (!validSlot(n)) return { ok: false };
+      delete credsCache[n];
+      saveCreds();
+      log("creds.clear", { slot: n });
+      broadcast();
+      return { ok: true, state: snapshot() };
     });
     ipcMain.handle("nc:logs", () => { try { fs.mkdirSync(logDir, { recursive: true }); } catch { /* ignore */ } shell.openPath(logDir); return true; });
     ipcMain.handle("nc:logging", (_e, on) => { setLogging(!!on); return snapshot(); });
