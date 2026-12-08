@@ -22,6 +22,7 @@ contextBridge.exposeInMainWorld("nc", {
   sellcfg: (n, p) => ipcRenderer.invoke("nc:slot/sellcfg", n, p),
   openLogs: () => ipcRenderer.invoke("nc:logs"),
   logging: (on) => ipcRenderer.invoke("nc:logging", on),
+  keepawake: (on) => ipcRenderer.invoke("nc:keepawake", on),
   quit: () => ipcRenderer.invoke("nc:quit"),
   onUpdate: (cb) => {
     const handler = (_e, s) => cb(s);

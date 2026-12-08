@@ -11,7 +11,7 @@
 //    switch as ESC > ตั้งค่า > ปุ่มแบบมือถือ
 //  - every action and every state change goes to companion-<day>.log + .jsonl
 
-const { app, BrowserWindow, ipcMain, Menu, shell, screen } = require("electron");
+const { app, BrowserWindow, ipcMain, Menu, shell, screen, powerSaveBlocker } = require("electron");
 const path = require("node:path");
 const fs = require("node:fs");
 
@@ -26,6 +26,7 @@ let managerWin = null;
 let quitting = false;
 let saveTimer = null;
 let pollTimer = null;
+let keepAwakeId = null;
 
 const slots = new Map(); // n -> slot
 const state = { slots: {}, manager: null };
@@ -78,11 +79,12 @@ function loadState() {
       if (raw.slots && typeof raw.slots === "object") state.slots = raw.slots;
       if (raw.manager && typeof raw.manager === "object") state.manager = raw.manager;
       if (typeof raw.logging === "boolean") state.logging = raw.logging;
+      if (typeof raw.keepAwake === "boolean") state.keepAwake = raw.keepAwake;
     }
   } catch { /* first run */ }
   // a machine that already had this app keeps logging; a fresh install (another person's PC) starts quiet
   if (typeof state.logging !== "boolean") state.logging = had;
-  for (let n = 1; n <= MAX_SLOTS; n++) slotState(n);
+  if (typeof state.keepAwake !== "boolean") state.keepAwake = true; // farm through the night unless turned off  for (let n = 1; n <= MAX_SLOTS; n++) slotState(n);
 }
 
 function slotState(n) {
@@ -92,8 +94,7 @@ function slotState(n) {
   return state.slots[n];
 }
 
-function flushState() {
-  clearTimeout(saveTimer);
+function flushState() {  clearTimeout(saveTimer);
   try { fs.writeFileSync(stateFile, JSON.stringify(state, null, 2)); } catch (e) { warn("state.save.failed", { error: String(e && e.message) }); }
 }
 
@@ -879,6 +880,19 @@ async function setSellCfg(n, p) {
   } catch (e) { warn("slot.sellcfg.failed", { slot: n, error: String(e && e.message) }); return false; }
 }
 
+// "กันหลับ": keep Windows from sleeping while the app runs (the display may still turn off).
+// A fresh machine starts with it on, because the point of the app is farming through the night.
+function setKeepAwake(on) {
+  state.keepAwake = !!on;
+  try {
+    if (on && keepAwakeId == null) keepAwakeId = powerSaveBlocker.start("prevent-app-suspension");
+    else if (!on && keepAwakeId != null) { powerSaveBlocker.stop(keepAwakeId); keepAwakeId = null; }
+  } catch { /* the platform refused: nothing else to do */ }
+  saveState();
+  log("app.keepawake", { on: !!on });
+  broadcast();
+}
+
 function snapshot() {
   const list = [];
   const mem = new Map();
@@ -907,7 +921,7 @@ function snapshot() {
     });
   }
   if (process.env.NC_FIXTURE === "1") fixture(list);
-  return { app: { version: app.getVersion(), maxSlots: MAX_SLOTS, gameUrl: GAME_URL, logDir, memMB: totalMem, logging: !!state.logging }, slots: list };
+  return { app: { version: app.getVersion(), maxSlots: MAX_SLOTS, gameUrl: GAME_URL, logDir, memMB: totalMem, logging: !!state.logging, keepAwake: !!state.keepAwake }, slots: list };
 }
 
 // A demo card for UI work without a login (NC_FIXTURE=1). Never runs in the shipped path.
@@ -1050,6 +1064,7 @@ if (!gotLock) {
   app.whenReady().then(() => {
     Menu.setApplicationMenu(null);
     loadState();
+    setKeepAwake(state.keepAwake !== false);
     log("app.start", { version: app.getVersion(), gameUrl: GAME_URL, maxSlots: MAX_SLOTS, logDir, electron: process.versions.electron });
 
     ipcMain.handle("nc:state", () => snapshot());
@@ -1079,6 +1094,7 @@ if (!gotLock) {
     });
     ipcMain.handle("nc:logs", () => { try { fs.mkdirSync(logDir, { recursive: true }); } catch { /* ignore */ } shell.openPath(logDir); return true; });
     ipcMain.handle("nc:logging", (_e, on) => { setLogging(!!on); return snapshot(); });
+    ipcMain.handle("nc:keepawake", (_e, on) => { setKeepAwake(!!on); return snapshot(); });
     ipcMain.handle("nc:quit", () => { quitting = true; app.quit(); return true; });
 
     createManager();
