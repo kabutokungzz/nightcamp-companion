@@ -120,7 +120,7 @@ function followHTML(a) {
   const opts = [`<option value=""${cur ? "" : " selected"}>อัตโนมัติ (หัวหน้า/ใกล้สุด)</option>`];
   for (const p of list) opts.push(`<option value="${esc(p.key)}"${p.key === cur ? " selected" : ""}>${esc(p.name)}${p.leader ? " (หัวหน้า)" : ""}</option>`);
   if (cur && !list.some((p) => p.key === cur)) opts.push(`<option value="${esc(cur)}" selected>(คนเดิม · ไม่อยู่ในปาร์ตี้)</option>`);
-  return `<select class="sel" data-act="follow" title="โหมดซัพจะตามคนนี้">${opts.join("")}</select>`;
+  return `<select class="sel" data-act="follow" title="โหมดซัพจะตามคนนี้ · แต่ละช่องตั้งแยกกันได้">${opts.join("")}</select>`;
 }
 
 function autoFormHTML(a) {
@@ -324,7 +324,7 @@ function bodyHTML(slot) {
       <div class="kv"><span>แผนที่</span><b>${esc(st.map || "—")}</b></div>
       <div class="rowline"><span class="hud-label">ภาพ</span><div class="seg">${segHTML(st.gfx)}</div><span class="spacer"></span><button class="btn tiny ghost" data-act="logout" title="ออกจากระบบของช่องนี้ เพื่อสลับบัญชี">ลืมบัญชี</button></div>
       <div class="rowline"><span class="hud-label">AUTO</span><span class="note">${esc(autoSummary(hero.autoSet))}</span><span class="spacer"></span><button class="btn tiny ${hero.auto ? "on" : ""}" data-act="auto" title="เปิด/ปิดออโต้ฟาร์ม (เหมือนกด Z)">AUTO: ${hero.auto ? "เปิด" : "ปิด"}</button><button class="btn tiny ${slot.safety ? "on" : ""}" data-act="safety" title="HP ≤40% หรือ SP ≤20% ให้ดื่มยาให้เอง (ตัวซัพเดินตามแล้วไม่ดื่มยา)">ยา: ${slot.safety ? "เปิด" : "ปิด"}</button><button class="btn tiny ghost" data-act="autocfg" title="ตั้งค่า AUTO ทั้งชุดจากหน้านี้ (ฟาร์ม/ยา/หยุด/ซัพ)">AUTO…</button><button class="btn tiny ghost" data-act="sell" title="ตั้งค่าขายของ/ซื้อยา/ซ่อม จากหน้านี้">ขาย/ซื้อ</button><button class="btn tiny ghost" data-act="autoset" title="เปิดหน้าตั้งค่า AUTO ของเกม: ซ่อมที่เมือง ขายของ เติมยา">ในเกม</button></div>
-      ${hero.autoSet ? `<div class="rowline"><span class="hud-label">โหมด</span>${autoModeHTML(hero.autoSet)}<span class="spacer"></span>${hero.autoSet.mode === "support" ? followHTML(hero.autoSet) : ""}</div>` : ""}
+      ${hero.autoSet ? `<div class="rowline"><span class="hud-label">โหมด</span>${autoModeHTML(hero.autoSet)}<span class="spacer"></span>${followHTML(hero.autoSet)}</div>` : ""}
       <div class="bars">
         ${bar("hp", hero.hpPct, `${fmt(hero.hp)} / ${fmt(hero.maxHp)}`)}
         ${bar("sp", hero.spPct, `${fmt(hero.sp)} / ${fmt(hero.maxSp)}`)}
@@ -430,8 +430,10 @@ function render() {
 }
 
 async function apply(promise) {
-  const next = await promise;
-  if (next) { S = next; render(); }
+  const r = await promise;
+  const state = r && r.state ? r.state : r;
+  if (state) { S = state; render(); }
+  return !(r && r.ok === false);
 }
 
 document.addEventListener("change", (e) => {
