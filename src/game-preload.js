@@ -11,8 +11,14 @@
 const fs = require("node:fs");
 
 try {
+  const prefArg = process.argv.find((a) => a.startsWith("--nc-pref="));
   const mobileArg = process.argv.find((a) => a.startsWith("--nc-mobile="));
-  if (mobileArg && mobileArg.split("=")[1] === "1") localStorage.setItem("nightcamp.touch.v1", "on");
+  if (prefArg) {
+    const pref = prefArg.split("=")[1];
+    if (["on", "off", "auto"].includes(pref)) localStorage.setItem("nightcamp.touch.v1", pref);
+  } else if (mobileArg && mobileArg.split("=")[1] === "1") {
+    localStorage.setItem("nightcamp.touch.v1", "on");
+  }
 } catch {
   /* storage blocked before the origin is ready: the manager's switch writes + resizes instead */
 }

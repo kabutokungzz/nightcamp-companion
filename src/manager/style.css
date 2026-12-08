@@ -173,6 +173,7 @@ body { display: grid; grid-template-rows: auto 1fr auto; height: 100%; min-heigh
 .chk input { accent-color: #8b7cf6; }
 .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 14px; }
 .sheet .hint { font-size: 11px; color: var(--dim); }
+.sheet .hint.warn { color: #fde68a; }
 .sheet input[type=number] {
   width: 78px; background: rgba(15, 13, 26, .5); color: var(--ink);
   border: 1px solid var(--line); border-radius: 8px; font: inherit; font-size: 12px; padding: 4px 6px;

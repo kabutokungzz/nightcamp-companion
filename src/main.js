@@ -11,7 +11,7 @@
 //    switch as ESC > ตั้งค่า > ปุ่มแบบมือถือ
 //  - every action and every state change goes to companion-<day>.log + .jsonl
 
-const { app, BrowserWindow, ipcMain, Menu, shell, screen } = require("electron");
+const { app, BrowserWindow, ipcMain, Menu, shell, screen, session } = require("electron");
 const path = require("node:path");
 const fs = require("node:fs");
 
@@ -189,6 +189,7 @@ const PROBE_JS = `(() => {
             buy: S ? !!S.buy : false, red: S ? (S.red | 0) : 0, blue: S ? (S.blue | 0) : 0, atCamp: S ? !!S.atCamp : false,
             mode: A.mode === "support" ? "support" : "farm", supFight: !!A.supFight, supLock: A.supLock || "",
             supportJob: !!(NC.AutoSupport && NC.AutoSupport.supportJob ? NC.AutoSupport.supportJob(p.job) : (NC.isSupportJob && NC.isSupportJob(p.job))),
+            hasPack: !!(NC.AutoPremium && NC.AutoPremium.has && NC.AutoPremium.has()),
             party: party,
             sell: S ? {
               on: !!S.on, at: S.at, atCamp: !!S.atCamp, fix: !!S.fix, fixAt: S.fixAt, keepLuck: !!S.keepLuck,
@@ -294,12 +295,19 @@ async function probeSlot(s) {
     ]);
     setStatus(s, deriveStatus(r));
     maybeSafety(s);
-  } catch {
-    if (s.status.kind !== "loading" && s.status.kind !== "error") setStatus(s, { kind: "loading" });
+  } catch (e) {
+    if (String(e && e.message) === "probe timeout") {
+      s.probingStuck = true;
+      setStatus(s, { kind: "error", error: "timeout" });
+    } else if (s.status.kind !== "loading" && s.status.kind !== "error") {
+      setStatus(s, { kind: "loading" });
+    }
     // navigation in flight or a busy page: the next tick reads it again
   } finally {
     if (tid) clearTimeout(tid);
-    s.probing = false;
+    // a wedged renderer keeps its flag: a new probe every 2 s would only queue more work.
+    // did-finish-load and the reload button clear it.
+    if (!s.probingStuck) s.probing = false;
   }
 }
 
@@ -386,7 +394,10 @@ function createSlot(n, { focus = false, restore = false } = {}) {
   const width = Number(st.w) || (mobile ? 1024 : 1280);
   const height = Number(st.h) || (mobile ? 640 : 800);
   const snap = path.join(sleepDir, `slot${n}.json`);
-  const args = [`--nc-slot=${n}`, `--nc-mobile=${mobile ? 1 : 0}`];
+  const pref = ["on", "off", "auto"].includes(st.restPref) ? st.restPref : "";
+  const args = [`--nc-slot=${n}`];
+  if (pref) args.push(`--nc-pref=${pref}`);
+  else args.push(`--nc-mobile=${mobile ? 1 : 0}`);
   if (restore && fs.existsSync(snap)) args.push(`--nc-restore=${snap}`);
   const win = new BrowserWindow({
     width, height,
@@ -432,7 +443,11 @@ function createSlot(n, { focus = false, restore = false } = {}) {
   win.webContents.on("did-fail-load", (_e, code, desc, url, main) => {
     if (main && code !== -3) logErr("slot.load.failed", { slot: n, code, desc: String(desc || "").slice(0, 120), url: String(url || "").slice(0, 200) });
   });
-  win.webContents.on("did-finish-load", () => log("slot.loaded", { slot: n, url: String(win.webContents.getURL()).slice(0, 200) }));
+  win.webContents.on("did-finish-load", () => {
+    s.probingStuck = false;
+    s.probing = false;
+    log("slot.loaded", { slot: n, url: String(win.webContents.getURL()).slice(0, 200) });
+  });
 
   win.webContents.setWindowOpenHandler(({ url }) => {
     // every pop-up leaves for the real browser; the game's screens stay in their own window
@@ -507,6 +522,7 @@ function closeSlot(n) {
   if (st.asleep) {
     st.asleep = false; st.open = false; saveState();
     try { fs.unlinkSync(path.join(sleepDir, `slot${n}.json`)); } catch { /* no snapshot */ }
+    try { session.fromPartition(`persist:slot${n}`).clearStorageData(); } catch { /* ignore */ }
     log("slot.forget", { slot: n });
     broadcast();
   }
@@ -529,11 +545,19 @@ function sleepSlot(n) {
       warn("slot.sleep.snapshot.failed", { slot: n, error: String(e && e.message) });
     }
     // woken or closed while the snapshot was being read: that window is not ours to destroy
+    if (s.snAbort) { s.snAbort = false; s.sn = false; return; }
     if (slots.get(n) !== s || !s.win || s.win.isDestroyed()) { s.sn = false; return; }
     st.asleep = true;
     st.open = false;
     saveState();
     log("slot.sleep", { slot: n });
+    const backPref = st.restPref;
+    if (backPref && backPref !== "on") {
+      try {
+        await withTimeout(s.win.webContents.executeJavaScript(
+          `(() => { const M = window.NC && NC.Mobile; if (M && M.set) M.set(${JSON.stringify(String(backPref))}); return true; })()`, true), 2500);
+      } catch { /* the next boot restores it from state */ }
+    }
     try { s.win.destroy(); } catch (e) { warn("slot.sleep.destroy.failed", { slot: n, error: String(e && e.message) }); }
     s.sn = false;
     broadcast();
@@ -545,6 +569,8 @@ function wakeSlot(n) {
   st.asleep = false;
   saveState();
   log("slot.wake.sleep", { slot: n });
+  const s = slots.get(n);
+  if (s && s.sn) s.snAbort = true; // a sleep still reading its snapshot must not destroy this window
   createSlot(n, { focus: true, restore: true });
   broadcast();
 }
@@ -577,40 +603,71 @@ async function setMobile(n, on) {
 async function setPowerSave(n, on) {
   const s = slots.get(n);
   if (!s || !s.win || s.win.isDestroyed()) return { ok: false, why: "closed" };
+  if (s.psaveBusy) return { ok: false, why: "busy" };
+  s.psaveBusy = true;
   const wc = s.win.webContents;
   try {
     if (on) {
-      // remember the mode the player had, force mobile for the game's power-save, then enter
-      const before = await withTimeout(wc.executeJavaScript(`(() => !!(window.NC && NC.Mobile && NC.Mobile.on))()`, true), 3000);
-      s.restPrevMobile = !!before;
-      if (!before) {
-        await withTimeout(wc.executeJavaScript(
-          `(() => { const M = window.NC && NC.Mobile; if (M && M.set) { M.set("on"); return true; } return false; })()`, true), 3000);
-        await new Promise((r) => setTimeout(r, 150)); // the resize the game's HUD switch fires
+      if (s.status && s.status.psave) return { ok: true, result: "already" };
+      // remember the preference the player had ("on"/"off"/"auto"), force mobile for the game's
+      // power-save, then enter; a failed enter puts the preference back
+      const pref = String(await withTimeout(wc.executeJavaScript(
+        `(() => { const M = window.NC && NC.Mobile; return M ? (M.pref ? M.pref() : (M.on ? "on" : "auto")) : "auto"; })()`, true), 3000) || "auto");
+      s.restPrevPref = pref;
+      slotState(n).restPref = pref;
+      saveState();
+      let entered = false;
+      try {
+        if (pref !== "on") {
+          await withTimeout(wc.executeJavaScript(
+            `(() => { const M = window.NC && NC.Mobile; if (M && M.set) { M.set("on"); return true; } return false; })()`, true), 3000);
+          await new Promise((r) => setTimeout(r, 150)); // the resize the game's HUD switch fires
+        }
+        const r = await withTimeout(wc.executeJavaScript(
+          `(() => { const P = window.NC && NC.PowerSave; if (!P) return "unsupported"; return P.enter(); })()`, true), 4000);
+        entered = r === true;
+      } catch (e) {
+        entered = false;
       }
-      const r = await withTimeout(wc.executeJavaScript(
-        `(() => { const P = window.NC && NC.PowerSave; if (!P) return "unsupported"; return P.enter(); })()`, true), 4000);
-      if (!r && !before) {
-        // could not enter (not in the world): put the screen back the way it was
-        await withTimeout(wc.executeJavaScript(`(() => { const M = window.NC && NC.Mobile; if (M && M.set) M.set("off"); })()`, true), 3000).catch(() => {});
+      if (!entered) {
+        if (pref !== "on") {
+          try {
+            await withTimeout(wc.executeJavaScript(
+              `(() => { const M = window.NC && NC.Mobile; if (M && M.set) M.set(${JSON.stringify(pref)}); return true; })()`, true), 3000);
+          } catch { /* the next boot restores it from state */ }
+        }
+        s.restPrevPref = null;
+        slotState(n).restPref = null;
+        saveState();
       }
-      log("slot.psave", { slot: n, on: true, mobileBefore: !!before, result: r });
+      log("slot.psave", { slot: n, on: true, prefBefore: pref, entered: entered });
       broadcast();
-      return { ok: !!r, result: r };
+      return { ok: entered, result: entered };
     }
     const r = await withTimeout(wc.executeJavaScript(
       `(() => { const P = window.NC && NC.PowerSave; if (!P) return "unsupported"; return P.exit(); })()`, true), 4000);
-    if (s.restPrevMobile === false) {
-      await withTimeout(wc.executeJavaScript(
-        `(() => { const M = window.NC && NC.Mobile; if (M && M.set) M.set("off"); return true; })()`, true), 3000).catch(() => {});
+    const backPref = s.restPrevPref || slotState(n).restPref;
+    let restored = true;
+    if (backPref && backPref !== "on") {
+      try {
+        await withTimeout(wc.executeJavaScript(
+          `(() => { const M = window.NC && NC.Mobile; if (M && M.set) M.set(${JSON.stringify(String(backPref))}); return true; })()`, true), 3000);
+      } catch { restored = false; }
     }
-    s.restPrevMobile = null;
-    log("slot.psave", { slot: n, on: false, result: r });
+    if (restored) {
+      s.restPrevPref = null;
+      slotState(n).restPref = null;
+      saveState();
+    }
+    const ok = r !== "unsupported" && restored;
+    log("slot.psave", { slot: n, on: false, prefBack: backPref || "", restored: restored, result: r });
     broadcast();
-    return { ok: true };
+    return { ok: ok };
   } catch (e) {
     warn("slot.psave.failed", { slot: n, error: String(e && e.message) });
     return { ok: false, why: String(e && e.message) };
+  } finally {
+    s.psaveBusy = false;
   }
 }
 
@@ -621,13 +678,13 @@ async function setGfx(n, mode) {
   const s = slots.get(n);
   if (!s || !s.win || s.win.isDestroyed()) return;
   try {
-    const r = await s.win.webContents.executeJavaScript(
+    const r = await withTimeout(s.win.webContents.executeJavaScript(
       `(() => {
         const G = window.NC && NC.Gfx;
         if (!G || !G.set) return "unsupported";
         G.set("mode", ${JSON.stringify(mode)});
         return (G.S && G.S.mode) || "ok";
-      })()`, true);
+      })()`, true), 4000);
     log("slot.gfx", { slot: n, mode, result: r });
   } catch (e) { warn("slot.gfx.failed", { slot: n, error: String(e && e.message) }); }
   broadcast();
@@ -639,12 +696,12 @@ async function logoutSlot(n) {
   const s = slots.get(n);
   if (!s || !s.win || s.win.isDestroyed()) return { ok: false };
   try {
-    const r = await s.win.webContents.executeJavaScript(
+    const r = await withTimeout(s.win.webContents.executeJavaScript(
       `(async () => {
         const O = window.NC && NC.Online;
         if (!O || !O.logout) return "unsupported";
         try { await O.logout(); return "ok"; } catch (e) { return "fail: " + (e && e.message); }
-      })()`, true);
+      })()`, true), 8000);
     log("slot.logout", { slot: n, result: r });
     broadcast();
     return { ok: r === "ok", result: r };
@@ -661,14 +718,14 @@ async function openAutoSet(n) {
   if (!s || !s.win || s.win.isDestroyed()) return;
   focusSlot(n);
   try {
-    const r = await s.win.webContents.executeJavaScript(
+    const r = await withTimeout(s.win.webContents.executeJavaScript(
       `(() => {
         const A = window.NC && NC.Auto;
         const g = window.NC && NC.game;
         if (!A || !A.openSet || !g) return "unsupported";
         A.openSet(g);
         return "ok";
-      })()`, true);
+      })()`, true), 4000);
     log("slot.autoset.open", { slot: n, result: r });
   } catch (e) { warn("slot.autoset.failed", { slot: n, error: String(e && e.message) }); }
   broadcast();
@@ -725,8 +782,8 @@ async function setAutoCfg(n, cfg) {
     if (f.range === "map" || f.range === "near") out.range = f.range;
     if (Number.isFinite(f.radius)) out.radius = Math.max(200, Math.min(2000, Math.round(f.radius / 100) * 100));
     if (f.lootWhen === "fight" || f.lootWhen === "near") out.lootWhen = f.lootWhen;
-    if ([0, 0.3, 0.5, 0.7].includes(f.hpPot)) out.hpPot = f.hpPot;
-    if ([0, 0.2, 0.4].includes(f.spPot)) out.spPot = f.spPot;
+    if (Number.isFinite(f.hpPot) && f.hpPot >= 0 && f.hpPot <= 1) out.hpPot = Math.round(f.hpPot * 20) / 20;
+    if (Number.isFinite(f.spPot) && f.spPot >= 0 && f.spPot <= 1) out.spPot = Math.round(f.spPot * 20) / 20;
     if (Object.keys(out).length) patch.farm = out;
   }
   if (cfg.stop && typeof cfg.stop === "object") {
@@ -770,6 +827,9 @@ async function setAutoCfg(n, cfg) {
       `(() => {
         const A = window.NC && NC.Auto, S = A && A.set;
         if (!S) return "unsupported";
+        const g = window.NC && NC.game;
+        const hasCfg = !!(window.NC.AutoPremium && window.NC.AutoPremium.cfg);
+        if (hasCfg && (!g || !g.player || !g.player.name)) return "noplayer";
         const P = ${JSON.stringify(patch)};
         if (P.mode) S.mode = P.mode;
         if (typeof P.supFight === "boolean") S.supFight = P.supFight;
@@ -778,7 +838,7 @@ async function setAutoCfg(n, cfg) {
           for (const k in P.farm) if (k !== "range" && k !== "radius") S[k] = P.farm[k];
           if (P.farm.range || P.farm.radius != null) {
             const mode = P.farm.range || S.range, rad = P.farm.radius != null ? P.farm.radius : S.radius;
-            if (A.setRange) A.setRange(NC.game, mode, rad);
+            if (A.setRange && (mode !== S.range || rad !== S.radius)) A.setRange(NC.game, mode, rad);
             else { S.range = mode; S.radius = rad; }
           }
         }
@@ -790,6 +850,9 @@ async function setAutoCfg(n, cfg) {
         }
         if (A.saveSet) A.saveSet();
         const AP = window.NC && NC.AutoPremium;
+        if (P.stop || P.hop || P.low || P.fall || P.tix) {
+          if (!AP || !AP.cfg || !AP.put) return "unsupported";
+        }
         if (AP && AP.cfg && AP.put) {
           const C = AP.cfg();
           if (C) {
@@ -816,12 +879,14 @@ function maybeSafety(s) {
   if (!h || s.status.kind !== "game" || h.dead || h.sit) return;
   const now = Date.now();
   if (now - (s.lastDrink || 0) < 2600) return;
+  if (now - (s.lastTry || 0) < 1800) return;
   const red = h.potTotal ? h.potTotal.red | 0 : 0;
   const blue = h.potTotal ? h.potTotal.blue | 0 : 0;
   let color = "";
   if (h.hpPct <= 40 && red > 0) color = "red";
   else if (h.spPct <= 20 && blue > 0) color = "blue";
   if (!color) return;
+  s.lastTry = now;
   withTimeout(s.win.webContents.executeJavaScript(
     `(() => {
       const NC = window.NC;
@@ -866,6 +931,8 @@ async function setSellCfg(n, p) {
     const r = await withTimeout(s.win.webContents.executeJavaScript(
       `(() => {
         const AP = window.NC && NC.AutoPremium;
+        const g = window.NC && NC.game;
+        if (!g || !g.player || !g.player.name) return "noplayer";
         const C = AP && AP.cfg ? AP.cfg() : null;
         if (!C || !C.sell) return "unsupported";
         const P = ${JSON.stringify(patch)};
@@ -1059,7 +1126,11 @@ if (!gotLock) {
     ipcMain.handle("nc:slot/reload", (_e, n) => { if (validSlot(n)) reloadSlot(n); return snapshot(); });
     ipcMain.handle("nc:slot/close", (_e, n) => { if (validSlot(n)) closeSlot(n); return snapshot(); });
     ipcMain.handle("nc:slot/mobile", async (_e, n, on) => { if (validSlot(n)) await setMobile(n, !!on); return snapshot(); });
-    ipcMain.handle("nc:slot/psave", async (_e, n, on) => { if (validSlot(n)) await setPowerSave(n, !!on); return snapshot(); });
+    ipcMain.handle("nc:slot/psave", async (_e, n, on) => {
+      let ok = false;
+      if (validSlot(n)) { const r = await setPowerSave(n, !!on); ok = !!(r && r.ok); }
+      return { ok, state: snapshot() };
+    });
     ipcMain.handle("nc:slot/sleep", (_e, n) => { if (validSlot(n)) sleepSlot(n); return snapshot(); });
     ipcMain.handle("nc:slot/wake", (_e, n) => { if (validSlot(n)) wakeSlot(n); return snapshot(); });
     ipcMain.handle("nc:slot/gfx", async (_e, n, mode) => { if (validSlot(n)) await setGfx(n, String(mode || "")); return snapshot(); });

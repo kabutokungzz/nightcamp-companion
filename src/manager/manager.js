@@ -71,6 +71,7 @@ function sellFormHTML(a) {
     (r.sellGear || []).filter(Boolean).map((v) => opt(v, RAR[v] || v, (s.gearBy || {})[k])).join("") +
     `</select></label>`).join("");
   return `
+    ${a.hasPack === false ? `<div class="hint warn">ยังไม่มี AUTO Premium — ค่าที่ตั้งจะถูกเก็บไว้ แต่รอบขาย/ซื้อจะยังไม่ทำงาน</div>` : ""}
     <label class="chk"><input type="checkbox" id="sf-on" ${s.on ? "checked" : ""}> รอบขายอัตโนมัติ (เดินไปขายแล้วกลับมาฟาร์ม)</label>
     <label class="field"><span>เริ่มขายเมื่อน้ำหนักถึง</span><select class="sel" id="sf-at">${atOpts.join("")}</select></label>
     <label class="chk"><input type="checkbox" id="sf-atcamp" ${s.atCamp ? "checked" : ""}> ขายทุกครั้งที่กลับแคมป์</label>
@@ -124,13 +125,24 @@ function followHTML(a) {
 }
 
 function autoFormHTML(a) {
-  const f = a && a.farm, st = a && a.stop, hp = a && a.hop, lo = a && a.low, fa = a && a.fall, tx = a && a.tix, su = a && a.sup;
-  if (!f || !st || !hp || !lo || !fa || !tx || !su) return `<p class="hint">อ่านค่าตั้ง AUTO ไม่ครบ (ต้องอยู่ในเกม)</p>`;
+  const f = a && a.farm;
+  if (!f) return `<p class="hint">อ่านค่าตั้ง AUTO ไม่ครบ (ต้องอยู่ในเกม)</p>`;
+  const st = a.stop || { on: false, mode: "after", hours: 2, at: 360, end: "camp" };
+  const hp = a.hop || { on: false, n: 2 };
+  const lo = a.low || { on: false, at: 0.2 };
+  const fa = a.fall || { again: 0 };
+  const tx = a.tix || { exp: false, job: false, drop: false };
+  const su = a.sup || { dist: "mid", heal: 0.7, warp: true, pay: false };
   const opt = (v, t, cur) => `<option value="${esc(v)}"${String(cur) === String(v) ? " selected" : ""}>${esc(t)}</option>`;
   const chk = (id, on, label) => `<label class="chk"><input type="checkbox" id="${id}" ${on ? "checked" : ""}> ${label}</label>`;
   const pct = (v) => Math.round((Number(v) || 0) * 100);
-  const hpOpts = [0, 0.3, 0.5, 0.7].map((v) => opt(pct(v), v ? pct(v) + "%" : "ไม่ใช้", pct(f.hpPot))).join("");
-  const spOpts = [0, 0.2, 0.4].map((v) => opt(pct(v), v ? pct(v) + "%" : "ไม่ใช้", pct(f.spPot))).join("");
+  const pctRange = (cur) => {
+    const out = [];
+    for (let p = 0; p <= 100; p += 5) out.push(opt(p, p ? p + "%" : "ไม่ใช้", pct(cur)));
+    return out.join("");
+  };
+  const hpOpts = pctRange(f.hpPot);
+  const spOpts = pctRange(f.spPot);
   const hours = [0.5, 1, 1.5, 2, 3, 4, 6, 8, 12].map((v) => opt(v, v + " ชม.", st.hours)).join("");
   const mins = String(Math.floor((st.at || 0) / 60)).padStart(2, "0") + ":" + String((st.at || 0) % 60).padStart(2, "0");
   const lowAt = [0.1, 0.15, 0.2, 0.25, 0.3, 0.4].map((v) => opt(pct(v), pct(v) + "%", pct(lo.at))).join("");
@@ -159,6 +171,7 @@ function autoFormHTML(a) {
     ${chk("af-tix-job", tx.job, "ต่อตั๋ว Job อัตโนมัติ")}
     ${chk("af-tix-drop", tx.drop, "ต่อตั๋ว Drop อัตโนมัติ")}
     <div class="sec">หยุด / ย้ายช่อง</div>
+    ${a.hasPack === false ? `<div class="hint warn">ส่วนนี้ต้องมี AUTO Premium</div>` : ""}
     ${chk("af-stop-on", st.on, "หยุด AUTO ตามเวลา")}
     <label class="field"><span>แบบ</span><select class="sel" id="af-stop-mode">${opt("after", "หลังฟาร์ม (ชม.)", st.mode)}${opt("at", "ถึงเวลานาฬิกา", st.mode)}</select></label>
     <label class="field"><span>ชั่วโมง</span><select class="sel" id="af-stop-hours">${hours}</select></label>
@@ -240,8 +253,11 @@ function skillsHTML(h) {
 function bottlesHTML(h) {
   const list = h.bottles || [];
   if (!list.length) return "";
-  const cells = list.map((x) => `<span class="ico${x.count > 0 ? "" : " empty"}" title="${esc(x.name)} · ${x.count}">` +
-    `<img src="${esc(x.icon)}" alt="" loading="lazy"><b>${x.count}</b></span>`).join("");
+  const cells = list.map((x, i) => {
+    const n = i === 0 && h.potTotal ? h.potTotal.red : i === 1 && h.potTotal ? h.potTotal.blue : x.count;
+    return `<span class="ico${n > 0 ? "" : " empty"}" title="${esc(x.name)} · ${n}">` +
+      `<img src="${esc(x.icon)}" alt="" loading="lazy"><b>${n}</b></span>`;
+  }).join("");
   return `<div class="hud-row"><span class="hud-label">ยา</span><div class="icons">${cells}</div></div>`;
 }
 
@@ -505,6 +521,7 @@ $("#sell-close").addEventListener("click", closeSell);
 $("#sell-cancel").addEventListener("click", closeSell);
 $("#sell-save").addEventListener("click", async () => {
   if (!sellSlot) return;
+  const n = sellSlot;
   const g = (id) => $("#" + id);
   if (!g("sf-on")) { closeSell(); return; }
   const patch = {
@@ -524,7 +541,8 @@ $("#sell-save").addEventListener("click", async () => {
     gearBy: {},
   };
   for (const sel of document.querySelectorAll("#sell-body .sf-gear")) patch.gearBy[sel.dataset.g] = sel.value;
-  const res = await window.nc.sellcfg(sellSlot, patch);
+  const res = await window.nc.sellcfg(n, patch);
+  if (sellSlot !== n || $("#sell-modal").hidden) return;
   if (res && res.state) { S = res.state; render(); }
   if (res && res.ok) { $("#sell-note").textContent = "ชุดเดียวกับหน้าตั้งค่า AUTO ของเกม"; closeSell(); }
   else $("#sell-note").textContent = "บันทึกไม่สำเร็จ — ช่องปิดหรือยังไม่พร้อม";
@@ -537,6 +555,7 @@ $("#auto-close").addEventListener("click", closeAuto);
 $("#auto-cancel").addEventListener("click", closeAuto);
 $("#auto-save").addEventListener("click", async () => {
   if (!autoSlot) return;
+  const n = autoSlot;
   const g = (id) => $("#" + id);
   if (!g("af-boss")) { closeAuto(); return; }
   const t = String(g("af-stop-at").value || "00:00").split(":");
@@ -562,7 +581,8 @@ $("#auto-save").addEventListener("click", async () => {
       warp: g("af-supwarp").checked, pay: g("af-suppay").checked,
     },
   };
-  const res = await window.nc.autocfg(autoSlot, patch);
+  const res = await window.nc.autocfg(n, patch);
+  if (autoSlot !== n || $("#auto-modal").hidden) return;
   if (res && res.state) { S = res.state; render(); }
   if (res && res.ok) { $("#auto-note").textContent = "ชุดเดียวกับหน้าตั้งค่า AUTO ของเกม"; closeAuto(); }
   else $("#auto-note").textContent = "บันทึกไม่สำเร็จ — ช่องปิดหรือยังไม่พร้อม";
