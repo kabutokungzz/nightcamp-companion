@@ -1,0 +1,190 @@
+"use strict";
+
+const $ = (sel, root = document) => root.querySelector(sel);
+
+let S = null;
+const KIND = {
+  closed: { t: "ปิดอยู่", c: "" },
+  loading: { t: "กำลังโหลด", c: "warn" },
+  login: { t: "ยังไม่ล็อกอิน", c: "warn" },
+  lobby: { t: "ล็อบบี้", c: "good" },
+  game: { t: "ในเกม", c: "good" },
+  error: { t: "มีปัญหา", c: "bad" },
+};
+
+function esc(v) {
+  return String(v == null ? "" : v).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+}
+
+function fmt(n) {
+  const v = Number(n);
+  return Number.isFinite(v) ? Math.round(v).toLocaleString("en-US") : "—";
+}
+
+function kindOf(slot) {
+  if (!slot.open) return "closed";
+  const k = slot.status && slot.status.kind;
+  return KIND[k] ? k : "loading";
+}
+
+function headBadge(slot) {
+  const kind = kindOf(slot);
+  const st = slot.status || {};
+  if (kind === "game") {
+    if (st.online === false) return { t: "ออฟไลน์", c: "bad" };
+    if (st.badgeBad) return { t: "เชื่อมต่อไม่ดี", c: "warn" };
+    return { t: "ออนไลน์", c: "good" };
+  }
+  if (kind === "lobby" && st.account) return { t: "ล็อบบี้", c: "good" };
+  return KIND[kind];
+}
+
+function bar(kind, pct, text) {
+  const p = Math.max(0, Math.min(100, Number(pct) || 0));
+  return `<div class="bar ${kind}" data-bar="${kind}"><span>${kind.toUpperCase()}</span><div class="track"><div class="fill" style="width:${p}%"></div></div><span class="num" data-num="${kind}">${esc(text)}</span></div>`;
+}
+
+function sigOf(slot) {
+  const st = slot.status || {};
+  return [slot.open, slot.parked, slot.mobile, st.kind, st.account, st.hero && st.hero.name, st.hero && st.hero.lv,
+    st.online, st.badgeBad, st.badge, st.map, st.error].join("|");
+}
+
+function bodyHTML(slot) {
+  const st = slot.status || {};
+  const kind = kindOf(slot);
+  const hero = st.hero;
+  if (kind === "closed") {
+    return `<div class="empty"><p>ยังไม่เปิดจอ</p><button class="btn primary" data-act="open">เปิดช่อง ${slot.n}</button></div>`;
+  }
+  if (kind === "login") {
+    return `<div class="empty"><p>ยังไม่ล็อกอิน</p><button class="btn primary" data-act="focus">ไปที่จอเพื่อล็อกอิน</button><p>${esc(st.account || "")}</p></div>`;
+  }
+  if (kind === "lobby") {
+    return `<div class="who"><b>${esc(st.account || "ล็อบบี้")}</b></div>
+      <div class="kv"><span>สถานะ</span><b>เลือกตัวละคร / เข้าเล่น</b></div>
+      <div class="kv"><span>ช่อง</span><b>ช่อง ${slot.n}</b></div>`;
+  }
+  if (kind === "error") {
+    return `<div class="empty"><p>หน้าจอมีปัญหา</p><button class="btn" data-act="reload">รีโหลดจอ</button></div>`;
+  }
+  if (hero) {
+    return `<div class="who"><b>${esc(hero.name)}</b><span>Lv ${esc(hero.lv)} · ${esc(hero.job)}</span></div>
+      <div class="kv"><span>บัญชี</span><b>${esc(st.account || "—")}</b></div>
+      <div class="kv"><span>แผนที่</span><b>${esc(st.map || "—")}</b></div>
+      <div class="bars">
+        ${bar("hp", hero.hpPct, `${fmt(hero.hp)} / ${fmt(hero.maxHp)}`)}
+        ${bar("sp", hero.spPct, `${fmt(hero.sp)} / ${fmt(hero.maxSp)}`)}
+        ${bar("xp", hero.xpPct, hero.xpText || "0%")}
+      </div>
+      <div class="line-badge">${st.badgeBad ? esc(st.badge || "การเชื่อมต่อไม่ปกติ") : ""}</div>`;
+  }
+  if (kind === "game") {
+    return `<div class="kv"><span>บัญชี</span><b>${esc(st.account || "—")}</b></div>
+      <div class="line-badge">${st.badgeBad ? esc(st.badge || "การเชื่อมต่อไม่ปกติ") : "อยู่ในเกม · รอค่า HUD"}</div>`;
+  }
+  return `<div class="empty"><p>กำลังโหลดหน้าจอ…</p></div>`;
+}
+
+function cardHTML(slot) {
+  const kind = kindOf(slot);
+  const hb = headBadge(slot);
+  const dot = kind === "game" ? (slot.status && slot.status.online === false ? "bad" : "good") : hb.c;
+  const parked = slot.parked ? `<span class="badge warn">พักจอ · ยังทำงาน</span>` : "";
+  return `<article class="card" data-n="${slot.n}">
+    <header>
+      <span class="dot ${dot}"></span>
+      <span class="slot-name">ช่อง ${slot.n}</span>
+      <span class="badge ${hb.c}" data-f="head">${esc(hb.t)}</span>
+      ${parked}
+      <span class="spacer"></span>
+      <button class="btn ghost ${slot.mobile ? "on" : ""}" data-act="mobile" title="สลับ HUD มือถือของเกม (ตั้งค่าเดียวกับ ESC > ตั้งค่า > ปุ่มแบบมือถือ)">มือถือ: ${slot.mobile ? "เปิด" : "ปิด"}</button>
+    </header>
+    <div class="body">${bodyHTML(slot)}</div>
+    <footer>
+      <button class="btn grow" data-act="focus" ${slot.open ? "" : "disabled"}>โฟกัส</button>
+      <button class="btn ${slot.parked ? "primary" : ""}" data-act="park" ${slot.open ? "" : "disabled"}>${slot.parked ? "ปลุก" : "พักจอ"}</button>
+      <button class="btn" data-act="reload" ${slot.open ? "" : "disabled"}>รีโหลด</button>
+      <button class="btn danger" data-act="close" ${slot.open ? "" : "disabled"}>ปิด</button>
+    </footer>
+  </article>`;
+}
+
+function updateFields(card, slot) {
+  const st = slot.status || {};
+  const hero = st.hero;
+  if (!hero) return;
+  const set = (k, pct, text) => {
+    const f = card.querySelector(`[data-bar="${k}"] .fill`);
+    const num = card.querySelector(`[data-num="${k}"]`);
+    if (f) f.style.width = `${Math.max(0, Math.min(100, Number(pct) || 0))}%`;
+    if (num) num.textContent = text;
+  };
+  set("hp", hero.hpPct, `${fmt(hero.hp)} / ${fmt(hero.maxHp)}`);
+  set("sp", hero.spPct, `${fmt(hero.sp)} / ${fmt(hero.maxSp)}`);
+  set("xp", hero.xpPct, hero.xpText || "0%");
+}
+
+function render() {
+  if (!S) return;
+  const wrap = $("#slots");
+  for (const slot of S.slots) {
+    let card = wrap.querySelector(`.card[data-n="${slot.n}"]`);
+    const sig = sigOf(slot);
+    if (!card) {
+      wrap.insertAdjacentHTML("beforeend", cardHTML(slot));
+      card = wrap.querySelector(`.card[data-n="${slot.n}"]`);
+      card.dataset.sig = sig;
+    } else if (card.dataset.sig !== sig) {
+      card.outerHTML = cardHTML(slot);
+      card = wrap.querySelector(`.card[data-n="${slot.n}"]`);
+      card.dataset.sig = sig;
+    } else {
+      updateFields(card, slot);
+    }
+  }
+  const open = S.slots.filter((s) => s.open).length;
+  $("#open-all").disabled = open >= S.slots.length;
+  $("#park-all").disabled = open === 0;
+  $("#meta").textContent = `v${S.app.version} · ${S.app.maxSlots} จอ · ${S.app.gameUrl}`;
+}
+
+async function apply(promise) {
+  const next = await promise;
+  if (next) { S = next; render(); }
+}
+
+document.addEventListener("click", (e) => {
+  const btn = e.target.closest("[data-act]");
+  if (!btn) return;
+  const act = btn.dataset.act;
+  const card = btn.closest(".card");
+  const n = card ? Number(card.dataset.n) : 0;
+  if (!n) return;
+  const nc = window.nc;
+  if (act === "open") apply(nc.open(n));
+  else if (act === "focus") apply(nc.focus(n));
+  else if (act === "park") apply(nc.park(n, !card.querySelector('[data-act="park"]').textContent.includes("ปลุก")));
+  else if (act === "reload") apply(nc.reload(n));
+  else if (act === "close") apply(nc.close(n));
+  else if (act === "mobile") apply(nc.mobile(n, !(card.querySelector('[data-act="mobile"]').textContent.includes("เปิด"))));
+});
+
+$("#open-all").addEventListener("click", async () => {
+  if (!S) return;
+  for (const s of S.slots) if (!s.open) await window.nc.open(s.n);
+});
+
+$("#park-all").addEventListener("click", async () => {
+  if (!S) return;
+  const anyAwake = S.slots.some((s) => s.open && !s.parked);
+  for (const s of S.slots) if (s.open) await window.nc.park(s.n, anyAwake);
+});
+
+$("#logs").addEventListener("click", () => window.nc.openLogs());
+
+(async () => {
+  S = await window.nc.getState();
+  render();
+  window.nc.onUpdate((next) => { S = next; render(); });
+})();

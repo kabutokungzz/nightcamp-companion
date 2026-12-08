@@ -1,0 +1,466 @@
+"use strict";
+
+// Night Camp Monitor — a personal 2-screen companion for the Night Camp web game.
+//
+//  - one window per account, each with its own persistent session partition
+//  - the manager window reads the status the player can already see on screen
+//    (the game's own HUD/values, never a packet or a hidden channel)
+//  - "park" hides a screen: the game stops drawing but keeps its timers, so the
+//    hero stays online (the game's keeprun.js already knows an Electron window)
+//  - "mobile" turns on the game's own mobile HUD (nightcamp.touch.v1), the same
+//    switch as ESC > ตั้งค่า > ปุ่มแบบมือถือ
+//  - every action and every state change goes to companion-<day>.log + .jsonl
+
+const { app, BrowserWindow, ipcMain, Menu, shell } = require("electron");
+const path = require("node:path");
+const fs = require("node:fs");
+
+const GAME_URL = (process.env.NC_GAME_URL || "https://play.nightcamp.app/").trim();
+const GAME_ORIGIN = new URL(GAME_URL).origin;
+const MAX_SLOTS = 2; // the server's own device cap is 2 game windows per machine
+const POLL_MS = 2000;
+const PROBE_TIMEOUT_MS = 4000;
+
+let managerWin = null;
+let quitting = false;
+let saveTimer = null;
+let pollTimer = null;
+
+const slots = new Map(); // n -> slot
+const state = { slots: {}, manager: null };
+
+// ---------------------------------------------------------------- paths / log
+
+app.setName("Night Camp Monitor");
+// the owner's browser is Thai; the game follows the browser's language
+if (!process.env.NC_LANG) app.commandLine.appendSwitch("lang", "th-TH");
+const userData = app.getPath("userData");
+const logDir = path.join(userData, "logs");
+const stateFile = path.join(userData, "state.json");
+try { fs.mkdirSync(logDir, { recursive: true }); } catch { /* ignore */ }
+
+const DAY = () => new Date().toISOString().slice(0, 10);
+const stamp = () => new Date().toISOString();
+
+function writeLog(level, ev, data) {
+  const rec = { t: stamp(), lv: level, ev, ...(data || {}) };
+  try {
+    fs.appendFileSync(path.join(logDir, `companion-${DAY()}.jsonl`), JSON.stringify(rec) + "\n");
+    const tail = data && Object.keys(data).length ? " " + JSON.stringify(data) : "";
+    fs.appendFileSync(path.join(logDir, `companion-${DAY()}.log`), `${rec.t} ${level.toUpperCase().padEnd(4)} ${ev}${tail}\n`);
+  } catch { /* a full disk must not stop the game */ }
+}
+const log = (ev, data) => writeLog("info", ev, data);
+const warn = (ev, data) => writeLog("warn", ev, data);
+const logErr = (ev, data) => writeLog("error", ev, data);
+
+// ---------------------------------------------------------------- state file
+
+function loadState() {
+  try {
+    const raw = JSON.parse(fs.readFileSync(stateFile, "utf8"));
+    if (raw && typeof raw === "object") {
+      if (raw.slots && typeof raw.slots === "object") state.slots = raw.slots;
+      if (raw.manager && typeof raw.manager === "object") state.manager = raw.manager;
+    }
+  } catch { /* first run */ }
+  for (let n = 1; n <= MAX_SLOTS; n++) slotState(n);
+}
+
+function slotState(n) {
+  if (!state.slots[n] || typeof state.slots[n] !== "object") {
+    state.slots[n] = { open: n === 1, mobile: false };
+  }
+  return state.slots[n];
+}
+
+function flushState() {
+  clearTimeout(saveTimer);
+  try { fs.writeFileSync(stateFile, JSON.stringify(state, null, 2)); } catch (e) { warn("state.save.failed", { error: String(e && e.message) }); }
+}
+
+function saveState() {
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(flushState, 350);
+}
+
+// ---------------------------------------------------------------- probe (read-only, the page's own values)
+
+const PROBE_JS = `(() => {
+  const NC = window.NC || null;
+  const g = NC && NC.game || null;
+  const p = g && g.player || null;
+  const q = (s) => document.querySelector(s);
+  const txt = (el) => el ? String(el.textContent || "").replace(/\\s+/g, " ").trim() : "";
+  const shown = (el) => !!el && el.getClientRects().length > 0;
+  const out = {
+    href: location.href, ready: !!NC, at: Date.now(),
+    lobby: false, login: false, intro: false, inHud: false, account: "",
+    net: (NC && NC.Online && NC.Online.status) || "", online: false,
+    badge: "", badgeBad: false, hero: null, map: ""
+  };
+  const accName = q(".cs-acct .cs-acct-name"), accBox = q(".cs-acct");
+  const accText = accBox && !accBox.hidden ? txt(accName) : "";
+  const signedOut = /ยังไม่ได้เข้าสู่ระบบ|Not signed in/.test(accText);
+  if (accText && !signedOut) out.account = accText.replace(/^(บัญชี|Account)\\s*:\\s*/i, "").trim();
+  const intro = q("#intro");
+  out.intro = shown(intro) && !intro.classList.contains("out");
+  out.lobby = shown(q(".cs-root"));
+  out.login = signedOut || (!out.account && shown(q(".cs-login"))) || shown(q(".cs-keybox"));
+  const form = q(".cs-form");
+  if (shown(form)) out.login = true;
+  const hud = q("#hud");
+  out.inHud = !!(hud && hud.children.length > 0);
+  const badge = q("#hud > .ol-badge");
+  if (badge) {
+    out.badge = txt(badge).slice(0, 120);
+    out.badgeBad = badge.classList.contains("bad") || badge.classList.contains("wait");
+  }
+  out.online = out.net === "online";
+  if (out.online && !out.lobby && !out.login && !out.intro && p && NC.HudView && typeof NC.HudView.hero === "function") {
+    try {
+      const h = NC.HudView.hero(p);
+      out.hero = {
+        name: h.name, job: h.job, lv: h.lv, jobLv: h.jobLv,
+        hp: h.hp, maxHp: h.maxHp, sp: h.sp, maxSp: h.maxSp,
+        hpPct: Math.round(h.hpPct * 10) / 10, spPct: Math.round(h.spPct * 10) / 10,
+        xpPct: Math.round(h.xpPct * 10) / 10, xpText: h.xpText,
+        jxpText: h.jxpText, coins: h.coins
+      };
+    } catch (e) { out.hero = { error: String(e && e.message) }; }
+  }
+  try { out.map = (g && g.map && (g.map.name || g.map.id)) || ""; } catch (e) { /* ignore */ }
+  return out;
+})()`;
+
+function deriveStatus(r) {
+  if (!r) return { kind: "loading" };
+  if (r.hero && !r.hero.error) {
+    return {
+      kind: "game", account: r.account, hero: r.hero, map: r.map || "",
+      net: r.net, online: r.online, badge: r.badge, badgeBad: r.badgeBad, href: r.href,
+    };
+  }
+  if (r.login) return { kind: "login", account: r.account, href: r.href };
+  if (r.lobby) return { kind: "lobby", account: r.account, href: r.href };
+  if (r.intro) return { kind: "intro", account: r.account, href: r.href };
+  if (r.inHud && r.online) return { kind: "game", account: r.account, href: r.href, net: r.net, online: r.online, badge: r.badge, badgeBad: r.badgeBad };
+  return { kind: "loading", account: r.account, href: r.href };
+}
+
+async function probeSlot(s) {
+  const win = s.win;
+  if (!win || win.isDestroyed()) return;
+  const wc = win.webContents;
+  if (wc.isLoading()) {
+    if (s.status.kind !== "loading") setStatus(s, { kind: "loading" });
+    return;
+  }
+  try {
+    const r = await Promise.race([
+      wc.executeJavaScript(PROBE_JS, false),
+      new Promise((_, reject) => setTimeout(() => reject(new Error("probe timeout")), PROBE_TIMEOUT_MS)),
+    ]);
+    setStatus(s, deriveStatus(r));
+  } catch {
+    if (s.status.kind !== "loading") setStatus(s, { kind: "loading" });
+    // navigation in flight or a busy page: the next tick reads it again
+  }
+}
+
+function setStatus(s, next) {
+  const prev = s.status || {};
+  const changed = prev.kind !== next.kind
+    || (prev.hero && next.hero && (prev.hero.lv !== next.hero.lv || prev.hero.name !== next.hero.name))
+    || (!prev.hero && next.hero)
+    || (!next.hero && prev.hero)
+    || prev.account !== next.account
+    || prev.online !== next.online
+    || prev.badgeBad !== next.badgeBad;
+  s.status = next;
+  if (changed) {
+    if (next.kind === "game" && next.hero) {
+      log("slot.status", { slot: s.n, kind: next.kind, account: next.account, hero: next.hero.name, lv: next.hero.lv, map: next.map, online: next.online });
+    } else if (next.kind === "error") {
+      logErr("slot.status", { slot: s.n, kind: next.kind, error: next.error });
+    } else {
+      log("slot.status", { slot: s.n, kind: next.kind, account: next.account, online: next.online });
+    }
+    broadcast();
+  } else {
+    // value-only updates (HP/SP/EXP) reach the manager without a log line
+    broadcastLight();
+  }
+}
+
+// ---------------------------------------------------------------- windows
+
+function allowNavigation(url) {
+  try {
+    const u = new URL(url);
+    return u.origin === GAME_ORIGIN || /(^|\.)nightcamp\.app$/.test(u.hostname);
+  } catch { return false; }
+}
+
+function createSlot(n, { focus = false } = {}) {
+  const st = slotState(n);
+  const existing = slots.get(n);
+  if (existing && existing.win && !existing.win.isDestroyed()) {
+    if (focus) focusSlot(n);
+    return existing;
+  }
+
+  const mobile = !!st.mobile;
+  const width = Number(st.w) || (mobile ? 1024 : 1280);
+  const height = Number(st.h) || (mobile ? 640 : 800);
+  const win = new BrowserWindow({
+    width, height,
+    x: Number.isFinite(st.x) ? st.x : undefined,
+    y: Number.isFinite(st.y) ? st.y : undefined,
+    minWidth: 420, minHeight: 360,
+    title: `Night Camp — ช่อง ${n}`,
+    backgroundColor: "#0e0c18",
+    autoHideMenuBar: true,
+    show: false,
+    webPreferences: {
+      partition: `persist:slot${n}`, // cookies + localStorage + sessionStorage per account
+      preload: path.join(__dirname, "game-preload.js"),
+      additionalArguments: [`--nc-slot=${n}`, `--nc-mobile=${mobile ? 1 : 0}`],
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: false,
+      spellcheck: false,
+      backgroundThrottling: true,
+    },
+  });
+
+  const s = { n, win, parked: false, mobile, status: { kind: "loading" }, lastProbeErr: 0 };
+  slots.set(n, s);
+  st.open = true;
+  saveState();
+
+  win.on("ready-to-show", () => {
+    if (!s.parked) win.show();
+    log("slot.ready", { slot: n, mobile, bounds: win.getBounds() });
+    broadcast();
+  });
+  win.on("show", () => { if (s.parked) { s.parked = false; broadcast(); } });
+  win.on("hide", () => { /* parked */ });
+  win.on("move", () => { const b = win.getBounds(); st.x = b.x; st.y = b.y; st.w = b.width; st.h = b.height; saveState(); });
+  win.on("resize", () => { const b = win.getBounds(); st.w = b.width; st.h = b.height; saveState(); });
+  win.on("unresponsive", () => { logErr("slot.unresponsive", { slot: n }); s.status = { kind: "error", error: "unresponsive" }; broadcast(); });
+  win.on("render-process-gone", (_e, d) => { logErr("slot.renderer.gone", { slot: n, reason: d && d.reason }); s.status = { kind: "error", error: (d && d.reason) || "crashed" }; broadcast(); });
+  win.webContents.on("did-fail-load", (_e, code, desc, url, main) => {
+    if (main && code !== -3) logErr("slot.load.failed", { slot: n, code, desc: String(desc || "").slice(0, 120), url: String(url || "").slice(0, 200) });
+  });
+  win.webContents.on("did-finish-load", () => log("slot.loaded", { slot: n, url: String(win.webContents.getURL()).slice(0, 200) }));
+
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    // every pop-up leaves for the real browser; the game's screens stay in their own window
+    if (/^https?:/i.test(url)) { shell.openExternal(url); log("link.external", { slot: n, url: String(url).slice(0, 200) }); }
+    return { action: "deny" };
+  });
+  win.webContents.on("will-navigate", (e, url) => {
+    if (allowNavigation(url)) return;
+    e.preventDefault();
+    if (/^https?:/i.test(url)) { shell.openExternal(url); log("link.external", { slot: n, url: String(url).slice(0, 200) }); }
+  });
+
+  win.on("close", () => {
+    const b = win.getBounds(); st.x = b.x; st.y = b.y; st.w = b.width; st.h = b.height;
+    if (!quitting) st.open = false;
+    saveState();
+    log("slot.window.close", { slot: n, quitting });
+  });
+  win.on("closed", () => {
+    slots.delete(n);
+    if (!quitting) broadcast();
+  });
+
+  log("slot.open", { slot: n, mobile, url: GAME_URL, bounds: win.getBounds() });
+  win.loadURL(GAME_URL).catch((e) => {
+    if (e && e.code !== "ERR_ABORTED") logErr("slot.load.error", { slot: n, error: String(e && e.message) });
+  });
+  broadcast();
+  return s;
+}
+
+function focusSlot(n) {
+  const s = slots.get(n);
+  if (!s || !s.win || s.win.isDestroyed()) return;
+  s.parked = false;
+  if (s.win.isMinimized()) s.win.restore();
+  s.win.show();
+  s.win.focus();
+  log("slot.focus", { slot: n });
+  broadcast();
+}
+
+function parkSlot(n, on) {
+  const s = slots.get(n);
+  if (!s || !s.win || s.win.isDestroyed()) return;
+  if (on) {
+    s.parked = true;
+    s.win.hide();
+    log("slot.park", { slot: n });
+  } else {
+    s.parked = false;
+    s.win.show();
+    s.win.focus();
+    log("slot.wake", { slot: n });
+  }
+  broadcast();
+}
+
+function reloadSlot(n) {
+  const s = slots.get(n);
+  if (!s || !s.win || s.win.isDestroyed()) return;
+  log("slot.reload", { slot: n });
+  s.status = { kind: "loading" };
+  s.win.webContents.reload();
+  broadcast();
+}
+
+function closeSlot(n) {
+  const s = slots.get(n);
+  if (!s || !s.win || s.win.isDestroyed()) return;
+  s.win.close();
+}
+
+async function setMobile(n, on) {
+  const st = slotState(n);
+  st.mobile = !!on;
+  saveState();
+  log("slot.mobile", { slot: n, on: !!on });
+  const s = slots.get(n);
+  if (s && s.win && !s.win.isDestroyed()) {
+    try {
+      await s.win.webContents.executeJavaScript(
+        `try { localStorage.setItem("nightcamp.touch.v1", ${on ? '"on"' : '"auto"'}); } catch (e) {}`, false);
+    } catch (e) { warn("slot.mobile.write.failed", { slot: n, error: String(e && e.message) }); }
+    s.mobile = !!on;
+    s.status = { kind: "loading" };
+    s.win.webContents.reload();
+  }
+  broadcast();
+}
+
+function snapshot() {
+  const list = [];
+  for (let n = 1; n <= MAX_SLOTS; n++) {
+    const s = slots.get(n);
+    const st = slotState(n);
+    list.push({
+      n,
+      open: !!(s && s.win && !s.win.isDestroyed()),
+      parked: !!(s && s.parked),
+      mobile: !!st.mobile,
+      status: (s && s.status) || { kind: "closed" },
+    });
+  }
+  return { app: { version: app.getVersion(), maxSlots: MAX_SLOTS, gameUrl: GAME_URL, logDir }, slots: list };
+}
+
+function broadcast() {
+  if (managerWin && !managerWin.isDestroyed()) managerWin.webContents.send("nc:update", snapshot());
+}
+function broadcastLight() {
+  if (managerWin && !managerWin.isDestroyed()) managerWin.webContents.send("nc:update", snapshot());
+}
+
+// ---------------------------------------------------------------- manager window
+
+function createManager() {
+  const b = state.manager || {};
+  managerWin = new BrowserWindow({
+    width: Number(b.w) || 1020,
+    height: Number(b.h) || 720,
+    x: Number.isFinite(b.x) ? b.x : undefined,
+    y: Number.isFinite(b.y) ? b.y : undefined,
+    minWidth: 860, minHeight: 560,
+    title: "Night Camp Monitor",
+    backgroundColor: "#121020",
+    autoHideMenuBar: true,
+    show: false,
+    webPreferences: {
+      preload: path.join(__dirname, "manager-preload.js"),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: false,
+      spellcheck: false,
+    },
+  });
+  managerWin.loadFile(path.join(__dirname, "manager", "index.html"));
+  managerWin.once("ready-to-show", () => {
+    managerWin.show();
+    if (process.env.NC_SHOT) {
+      setTimeout(async () => {
+        try {
+          const img = await managerWin.webContents.capturePage();
+          fs.writeFileSync(process.env.NC_SHOT, img.toPNG());
+          log("dev.shot", { file: process.env.NC_SHOT });
+        } catch (e) { logErr("dev.shot.failed", { error: String(e && e.message) }); }
+      }, Number(process.env.NC_SHOT_DELAY) || 1800);
+    }
+  });
+  const saveBounds = () => { const r = managerWin.getBounds(); state.manager = { x: r.x, y: r.y, w: r.width, h: r.height }; saveState(); };
+  managerWin.on("move", saveBounds);
+  managerWin.on("resize", saveBounds);
+  managerWin.on("close", () => { if (!quitting) { quitting = true; app.quit(); } });
+  managerWin.on("closed", () => { managerWin = null; });
+  log("manager.open", {});
+}
+
+// ---------------------------------------------------------------- app lifecycle
+
+const gotLock = app.requestSingleInstanceLock();
+if (!gotLock) {
+  app.quit();
+} else {
+  app.on("second-instance", () => {
+    if (managerWin && !managerWin.isDestroyed()) {
+      if (managerWin.isMinimized()) managerWin.restore();
+      managerWin.show();
+      managerWin.focus();
+    }
+  });
+
+  app.whenReady().then(() => {
+    Menu.setApplicationMenu(null);
+    loadState();
+    log("app.start", { version: app.getVersion(), gameUrl: GAME_URL, maxSlots: MAX_SLOTS, logDir, electron: process.versions.electron });
+
+    ipcMain.handle("nc:state", () => snapshot());
+    ipcMain.handle("nc:slot/open", (_e, n) => { if (validSlot(n)) createSlot(n, { focus: true }); return snapshot(); });
+    ipcMain.handle("nc:slot/focus", (_e, n) => { if (validSlot(n)) focusSlot(n); return snapshot(); });
+    ipcMain.handle("nc:slot/park", (_e, n, on) => { if (validSlot(n)) parkSlot(n, !!on); return snapshot(); });
+    ipcMain.handle("nc:slot/reload", (_e, n) => { if (validSlot(n)) reloadSlot(n); return snapshot(); });
+    ipcMain.handle("nc:slot/close", (_e, n) => { if (validSlot(n)) closeSlot(n); return snapshot(); });
+    ipcMain.handle("nc:slot/mobile", async (_e, n, on) => { if (validSlot(n)) await setMobile(n, !!on); return snapshot(); });
+    ipcMain.handle("nc:logs", () => { shell.openPath(logDir); return true; });
+    ipcMain.handle("nc:quit", () => { quitting = true; app.quit(); return true; });
+
+    createManager();
+
+    const wantOpen = [];
+    for (let n = 1; n <= MAX_SLOTS; n++) if (slotState(n).open) wantOpen.push(n);
+    for (const n of wantOpen) createSlot(n);
+
+    pollTimer = setInterval(() => { for (const s of slots.values()) probeSlot(s); }, POLL_MS);
+  });
+
+  app.on("window-all-closed", () => { /* the manager owns the app; its close quits */ });
+  app.on("before-quit", () => {
+    if (quitting && !pollTimer) return;
+    quitting = true;
+    clearInterval(pollTimer);
+    pollTimer = null;
+    for (let n = 1; n <= MAX_SLOTS; n++) slotState(n).open = !!(slots.get(n) && slots.get(n).win && !slots.get(n).win.isDestroyed());
+    flushState();
+    log("app.quit", {});
+  });
+}
+
+function validSlot(n) {
+  return Number.isInteger(n) && n >= 1 && n <= MAX_SLOTS;
+}

@@ -1,0 +1,43 @@
+{
+  "name": "nightcamp-companion",
+  "productName": "Night Camp Monitor",
+  "version": "0.1.0",
+  "private": true,
+  "author": "kabut",
+  "description": "Independent 2-screen companion for the Night Camp web game: separate sessions per account, a login/status monitor, mobile layout per screen and a park (hide) mode. Reads only what the player can already see.",
+  "main": "src/main.js",
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --win portable --x64"
+  },
+  "build": {
+    "appId": "local.nightcamp.companion",
+    "productName": "Night Camp Monitor",
+    "asar": true,
+    "files": [
+      "src/**/*",
+      "package.json"
+    ],
+    "directories": {
+      "output": "dist"
+    },
+    "win": {
+      "icon": "build/icon.png",
+      "target": [
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    }
+  },
+  "allowScripts": {
+    "electron": true
+  },
+  "devDependencies": {
+    "electron": "^45.6.1",
+    "electron-builder": "^26.18.0"
+  }
+}
