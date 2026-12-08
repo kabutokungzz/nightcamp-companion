@@ -335,6 +335,8 @@ $("#sleep-all").addEventListener("click", async () => {
   for (const s of S.slots) if (s.open) await window.nc.sleep(s.n);
 });
 
+$("#logs").addEventListener("click", () => window.nc.openLogs());
+
 (async () => {
   S = await window.nc.getState();
   render();
