@@ -387,15 +387,25 @@ function allowNavigation(url) {
   } catch { return false; }
 }
 
-// a saved position that no longer sits on a screen is dropped (the window centres itself)
-function clampPos(x, y, w, h) {
-  if (!Number.isFinite(x) || !Number.isFinite(y)) return {};
+// the window's bounds, kept inside the display it will open on: a size saved on a bigger
+// screen (or while maximised) must not open a small screen full-width
+function fitBounds(x, y, w, h) {
+  const width = Math.max(420, Math.round(Number(w) || 1280));
+  const height = Math.max(360, Math.round(Number(h) || 800));
   try {
-    const d = screen.getDisplayNearestPoint({ x: Math.round(x + w / 2), y: Math.round(y + h / 2) });
-    const a = d.workArea;
-    if (x + w / 2 < a.x || x + w / 2 > a.x + a.width || y + h / 2 < a.y || y + h / 2 > a.y + a.height) return {};
-  } catch { return {}; }
-  return { x: Math.round(x), y: Math.round(y) };
+    const px = Number.isFinite(x) ? Math.round(x + width / 2) : 0;
+    const py = Number.isFinite(y) ? Math.round(y + height / 2) : 0;
+    const a = screen.getDisplayNearestPoint({ x: px, y: py }).workArea;
+    const cw = Math.min(width, a.width);
+    const ch = Math.min(height, a.height);
+    let cx = Number.isFinite(x) ? Math.round(x) : a.x + Math.round((a.width - cw) / 2);
+    let cy = Number.isFinite(y) ? Math.round(y) : a.y + Math.round((a.height - ch) / 2);
+    cx = Math.max(a.x, Math.min(cx, a.x + a.width - cw));
+    cy = Math.max(a.y, Math.min(cy, a.y + a.height - ch));
+    return { x: cx, y: cy, width: cw, height: ch };
+  } catch {
+    return { width, height };
+  }
 }
 
 function createSlot(n, { focus = false, restore = false } = {}) {
@@ -416,8 +426,7 @@ function createSlot(n, { focus = false, restore = false } = {}) {
   else args.push(`--nc-mobile=${mobile ? 1 : 0}`);
   if (restore && fs.existsSync(snap)) args.push(`--nc-restore=${snap}`);
   const win = new BrowserWindow({
-    width, height,
-    ...clampPos(st.x, st.y, width, height),
+    ...fitBounds(st.x, st.y, width, height),
     minWidth: 420, minHeight: 360,
     title: `Night Camp — ช่อง ${n}`,
     backgroundColor: "#0e0c18",
@@ -447,13 +456,13 @@ function createSlot(n, { focus = false, restore = false } = {}) {
 
   win.on("ready-to-show", () => {
     if (!s.parked) win.show();
-    log("slot.ready", { slot: n, mobile, bounds: win.getBounds() });
+    log("slot.ready", { slot: n, mobile, bounds: win.getNormalBounds() });
     broadcast();
   });
   win.on("show", () => { if (s.parked) { s.parked = false; broadcast(); } });
   win.on("hide", () => { /* parked */ });
-  win.on("move", () => { const b = win.getBounds(); st.x = b.x; st.y = b.y; st.w = b.width; st.h = b.height; saveState(); });
-  win.on("resize", () => { const b = win.getBounds(); st.w = b.width; st.h = b.height; saveState(); });
+  win.on("move", () => { const b = win.getNormalBounds(); st.x = b.x; st.y = b.y; st.w = b.width; st.h = b.height; saveState(); });
+  win.on("resize", () => { const b = win.getNormalBounds(); st.w = b.width; st.h = b.height; saveState(); });
   win.on("unresponsive", () => { logErr("slot.unresponsive", { slot: n }); s.status = { kind: "error", error: "unresponsive" }; broadcast(); });
   win.on("render-process-gone", (_e, d) => { logErr("slot.renderer.gone", { slot: n, reason: d && d.reason }); s.status = { kind: "error", error: (d && d.reason) || "crashed" }; broadcast(); });
   win.webContents.on("did-fail-load", (_e, code, desc, url, main) => {
@@ -477,7 +486,7 @@ function createSlot(n, { focus = false, restore = false } = {}) {
   });
 
   win.on("close", () => {
-    const b = win.getBounds(); st.x = b.x; st.y = b.y; st.w = b.width; st.h = b.height;
+    const b = win.getNormalBounds(); st.x = b.x; st.y = b.y; st.w = b.width; st.h = b.height;
     if (!quitting) st.open = false;
     saveState();
     log("slot.window.close", { slot: n, quitting });
@@ -487,7 +496,7 @@ function createSlot(n, { focus = false, restore = false } = {}) {
     if (!quitting) broadcast();
   });
 
-  log("slot.open", { slot: n, mobile, url: GAME_URL, bounds: win.getBounds() });
+  log("slot.open", { slot: n, mobile, url: GAME_URL, bounds: win.getNormalBounds() });
   win.loadURL(GAME_URL).catch((e) => {
     if (e && e.code !== "ERR_ABORTED") logErr("slot.load.error", { slot: n, error: String(e && e.message) });
   });
@@ -1108,9 +1117,7 @@ function broadcastLight() {
 function createManager() {
   const b = state.manager || {};
   managerWin = new BrowserWindow({
-    width: Number(b.w) || 1020,
-    height: Number(b.h) || 720,
-    ...clampPos(b.x, b.y, Number(b.w) || 1020, Number(b.h) || 720),
+    ...fitBounds(b.x, b.y, Number(b.w) || 1020, Number(b.h) || 720),
     minWidth: 860, minHeight: 560,
     title: "Night Camp Monitor",
     backgroundColor: "#121020",
@@ -1144,7 +1151,7 @@ function createManager() {
       }, Number(process.env.NC_SHOT_DELAY) || 1800);
     }
   });
-  const saveBounds = () => { const r = managerWin.getBounds(); state.manager = { x: r.x, y: r.y, w: r.width, h: r.height }; saveState(); };
+  const saveBounds = () => { const r = managerWin.getNormalBounds(); state.manager = { x: r.x, y: r.y, w: r.width, h: r.height }; saveState(); };
   managerWin.on("move", saveBounds);
   managerWin.on("resize", saveBounds);
   managerWin.on("close", () => { if (!quitting) { quitting = true; app.quit(); } });
