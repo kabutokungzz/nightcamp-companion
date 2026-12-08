@@ -9,7 +9,12 @@ const KIND = {
   login: { t: "ยังไม่ล็อกอิน", c: "warn" },
   lobby: { t: "ล็อบบี้", c: "good" },
   game: { t: "ในเกม", c: "good" },
+  intro: { t: "หน้าแรก", c: "warn" },
   error: { t: "มีปัญหา", c: "bad" },
+};
+const SLOT_NAME = {
+  weapon: "อาวุธ", shield: "โล่", hat: "หมวก", head: "หมวก", top: "เสื้อ", pants: "กางเกง",
+  shoes: "รองเท้า", robe: "ชุดยาว", gloves: "ถุงมือ", cape: "ผ้าคลุม",
 };
 
 function esc(v) {
@@ -44,6 +49,28 @@ function bar(kind, pct, text) {
   return `<div class="bar ${kind}" data-bar="${kind}"><span>${kind.toUpperCase()}</span><div class="track"><div class="fill" style="width:${p}%"></div></div><span class="num" data-num="${kind}">${esc(text)}</span></div>`;
 }
 
+// the hero's other numbers: the server's weight, the most worn piece, AUTO, bottles, channel, death
+function chipsHTML(h) {
+  const out = [];
+  const w = h.weight;
+  if (w && w.cap > 0) {
+    const tone = w.band >= 4 ? "bad" : w.band >= 2 ? "warn" : "";
+    out.push(`<span class="chip ${tone}" title="${esc(w.note || "")}">น้ำหนัก ${fmt(w.w)}/${fmt(w.cap)} · ${w.pct}%</span>`);
+  }
+  const d = (h.dur || [])[0];
+  if (d && d.v <= 20) {
+    const nm = SLOT_NAME[d.slot] || d.slot;
+    out.push(`<span class="chip ${d.v <= 0 ? "bad" : "warn"}">${d.v <= 0 ? nm + "แตก" : nm + " " + d.v + "%"}</span>`);
+  }
+  out.push(`<span class="chip ${h.auto ? "good" : ""}">AUTO ${h.auto ? "เปิด" : "ปิด"}</span>`);
+  if (h.pots) out.push(`<span class="chip">ยา ${h.pots.red}/${h.pots.blue}</span>`);
+  if (h.ch) out.push(`<span class="chip">CH ${esc(h.ch)}${h.rtt != null ? " · " + h.rtt + "ms" : ""}</span>`);
+  if (h.coins) out.push(`<span class="chip">เหรียญ ${esc(h.coins)}</span>`);
+  if (h.dead) out.push(`<span class="chip bad">ตาย · รอฟื้น</span>`);
+  else if (h.sit) out.push(`<span class="chip">นั่งพัก</span>`);
+  return out.join("");
+}
+
 function sigOf(slot) {
   const st = slot.status || {};
   return [slot.open, slot.parked, slot.mobile, st.kind, st.account, st.hero && st.hero.name, st.hero && st.hero.lv,
@@ -59,6 +86,9 @@ function bodyHTML(slot) {
   }
   if (kind === "login") {
     return `<div class="empty"><p>ยังไม่ล็อกอิน</p><button class="btn primary" data-act="focus">ไปที่จอเพื่อล็อกอิน</button><p>${esc(st.account || "")}</p></div>`;
+  }
+  if (kind === "intro") {
+    return `<div class="empty"><p>หน้าแรก / กำลังโหลดเกม…</p></div>`;
   }
   if (kind === "lobby") {
     return `<div class="who"><b>${esc(st.account || "ล็อบบี้")}</b></div>
@@ -77,6 +107,7 @@ function bodyHTML(slot) {
         ${bar("sp", hero.spPct, `${fmt(hero.sp)} / ${fmt(hero.maxSp)}`)}
         ${bar("xp", hero.xpPct, hero.xpText || "0%")}
       </div>
+      <div class="chips">${chipsHTML(hero)}</div>
       <div class="line-badge">${st.badgeBad ? esc(st.badge || "การเชื่อมต่อไม่ปกติ") : ""}</div>`;
   }
   if (kind === "game") {
@@ -123,6 +154,8 @@ function updateFields(card, slot) {
   set("hp", hero.hpPct, `${fmt(hero.hp)} / ${fmt(hero.maxHp)}`);
   set("sp", hero.spPct, `${fmt(hero.sp)} / ${fmt(hero.maxSp)}`);
   set("xp", hero.xpPct, hero.xpText || "0%");
+  const chips = card.querySelector(".chips");
+  if (chips) chips.innerHTML = chipsHTML(hero);
 }
 
 function render() {

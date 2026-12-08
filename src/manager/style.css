@@ -116,6 +116,16 @@ body { display: grid; grid-template-rows: auto 1fr auto; min-height: 100%; }
 
 .line-badge { font-size: 12px; color: #fde68a; min-height: 18px; }
 
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip {
+  font-size: 11px; padding: 2px 8px; border-radius: 999px;
+  border: 1px solid var(--line); background: rgba(15, 13, 26, .45); color: var(--dim);
+  white-space: nowrap;
+}
+.chip.good { color: #bbf7d0; border-color: #2f6b45; background: rgba(74, 222, 128, .08); }
+.chip.warn { color: #fde68a; border-color: #6b5a2f; background: rgba(251, 191, 36, .08); }
+.chip.bad { color: #fecaca; border-color: #6b2f2f; background: rgba(248, 113, 113, .1); }
+
 .card > footer {
   display: flex; gap: 8px; padding: 10px 12px; border-top: 1px solid var(--line);
   background: rgba(15, 13, 26, .35);

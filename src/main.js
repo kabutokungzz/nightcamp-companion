@@ -120,12 +120,31 @@ const PROBE_JS = `(() => {
   if (out.online && !out.lobby && !out.login && !out.intro && p && NC.HudView && typeof NC.HudView.hero === "function") {
     try {
       const h = NC.HudView.hero(p);
+      let weight = null;
+      try {
+        const L = NC.Weight && typeof NC.Weight.of === "function" ? NC.Weight.of(p) : null;
+        if (L) weight = { w: L.w, cap: L.cap, pct: L.pct, band: L.band, note: (NC.Weight.BAND_NOTES || [])[L.band] || "" };
+      } catch (e) { /* the hero still shows */ }
+      let dur = [];
+      try {
+        const du = (NC.OnlineWorld && NC.OnlineWorld.snap && NC.OnlineWorld.snap.self && NC.OnlineWorld.snap.self.dur) || null;
+        if (du) dur = Object.keys(du).map(function (k) { return { slot: k, v: Math.max(0, Math.min(100, Math.round(du[k]))) }; })
+          .sort(function (a, b) { return a.v - b.v; });
+      } catch (e) { /* the hero still shows */ }
       out.hero = {
         name: h.name, job: h.job, lv: h.lv, jobLv: h.jobLv,
         hp: h.hp, maxHp: h.maxHp, sp: h.sp, maxSp: h.maxSp,
         hpPct: Math.round(h.hpPct * 10) / 10, spPct: Math.round(h.spPct * 10) / 10,
         xpPct: Math.round(h.xpPct * 10) / 10, xpText: h.xpText,
-        jxpText: h.jxpText, coins: h.coins
+        jxpText: h.jxpText, coins: h.coins,
+        auto: !!(NC.Auto && NC.Auto.on),
+        dead: !!(p.dead > 0),
+        sit: !!p.sit,
+        ch: (NC.Online && NC.Online.channelId) || "",
+        rtt: (NC.Online && NC.Online.rtt != null) ? Math.round(NC.Online.rtt) : null,
+        pots: { red: p.potions | 0, blue: p.spPotions | 0 },
+        weight: weight,
+        dur: dur
       };
     } catch (e) { out.hero = { error: String(e && e.message) }; }
   }
