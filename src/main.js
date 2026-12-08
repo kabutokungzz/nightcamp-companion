@@ -129,7 +129,10 @@ const PROBE_JS = `(() => {
       };
     } catch (e) { out.hero = { error: String(e && e.message) }; }
   }
-  try { out.map = (g && g.map && (g.map.name || g.map.id)) || ""; } catch (e) { /* ignore */ }
+  try {
+    const mid = g && (typeof g.mapId === "string" ? g.mapId : (g.mapId && g.mapId.id) || (typeof g.map === "string" ? g.map : ""));
+    if (mid) out.map = (NC.MAPS && NC.MAPS[mid] && NC.MAPS[mid].name) || mid;
+  } catch (e) { /* ignore */ }
   return out;
 })()`;
 
