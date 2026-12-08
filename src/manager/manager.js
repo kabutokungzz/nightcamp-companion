@@ -349,8 +349,8 @@ function cardHTML(slot) {
   const asleep = !!slot.asleep;
   const parked = slot.parked ? `<span class="badge warn">ซ่อนจอ · ยังทำงาน</span>` : "";
   const psave = !!st.psave;
-  const canPsave = kind === "game" && !!st.mobileOn;
-  const psaveTitle = canPsave || psave ? "โหมดประหยัดพลังงานของเกม (จอมืด · AUTO ยังทำงาน)" : "ต้องเปิด 'มือถือ' ก่อน เกมจึงให้ใช้โหมดนี้";
+  const canPsave = kind === "game";
+  const psaveTitle = psave ? "ปลุก: ออกจากโหมดจอมืด และคืนโหมดจอเดิม (มือถือ/PC)" : "พักจอ: สลับเป็นมือถือให้อัตโนมัติ แล้วเข้าโหมดจอมืดของเกม";
   let footer;
   if (asleep) {
     footer = `<button class="btn primary grow" data-act="wake">ปลุก</button>
@@ -419,6 +419,8 @@ function render() {
   const open = S.slots.filter((s) => s.open).length;
   $("#open-all").disabled = S.slots.every((s) => s.open);
   $("#sleep-all").disabled = open === 0;
+  $("#rest-all").disabled = !S.slots.some((s) => s.open && kindOf(s) === "game" && !(s.status && s.status.psave));
+  $("#wake-all").disabled = !S.slots.some((s) => s.open && s.status && s.status.psave);
   const lg = $("#logging");
   if (lg) {
     lg.textContent = `log: ${S.app.logging ? "เปิด" : "ปิด"}`;
@@ -477,6 +479,18 @@ $("#open-all").addEventListener("click", async () => {
 $("#sleep-all").addEventListener("click", async () => {
   if (!S) return;
   for (const s of S.slots) if (s.open) await window.nc.sleep(s.n);
+});
+
+$("#rest-all").addEventListener("click", async () => {
+  if (!S) return;
+  for (const s of S.slots) {
+    if (s.open && kindOf(s) === "game" && !(s.status && s.status.psave)) await window.nc.psave(s.n, true);
+  }
+});
+
+$("#wake-all").addEventListener("click", async () => {
+  if (!S) return;
+  for (const s of S.slots) if (s.open && s.status && s.status.psave) await window.nc.psave(s.n, false);
 });
 
 $("#logs").addEventListener("click", () => window.nc.openLogs());

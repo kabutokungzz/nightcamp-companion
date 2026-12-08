@@ -577,17 +577,37 @@ async function setMobile(n, on) {
 async function setPowerSave(n, on) {
   const s = slots.get(n);
   if (!s || !s.win || s.win.isDestroyed()) return { ok: false, why: "closed" };
+  const wc = s.win.webContents;
   try {
-    const r = await s.win.webContents.executeJavaScript(
-      `(() => {
-        const P = window.NC && NC.PowerSave;
-        if (!P) return "unsupported";
-        if (${on ? "true" : "false"}) return P.enter();
-        return P.exit();
-      })()`, true);
-    log("slot.psave", { slot: n, on: !!on, result: r });
+    if (on) {
+      // remember the mode the player had, force mobile for the game's power-save, then enter
+      const before = await withTimeout(wc.executeJavaScript(`(() => !!(window.NC && NC.Mobile && NC.Mobile.on))()`, true), 3000);
+      s.restPrevMobile = !!before;
+      if (!before) {
+        await withTimeout(wc.executeJavaScript(
+          `(() => { const M = window.NC && NC.Mobile; if (M && M.set) { M.set("on"); return true; } return false; })()`, true), 3000);
+        await new Promise((r) => setTimeout(r, 150)); // the resize the game's HUD switch fires
+      }
+      const r = await withTimeout(wc.executeJavaScript(
+        `(() => { const P = window.NC && NC.PowerSave; if (!P) return "unsupported"; return P.enter(); })()`, true), 4000);
+      if (!r && !before) {
+        // could not enter (not in the world): put the screen back the way it was
+        await withTimeout(wc.executeJavaScript(`(() => { const M = window.NC && NC.Mobile; if (M && M.set) M.set("off"); })()`, true), 3000).catch(() => {});
+      }
+      log("slot.psave", { slot: n, on: true, mobileBefore: !!before, result: r });
+      broadcast();
+      return { ok: !!r, result: r };
+    }
+    const r = await withTimeout(wc.executeJavaScript(
+      `(() => { const P = window.NC && NC.PowerSave; if (!P) return "unsupported"; return P.exit(); })()`, true), 4000);
+    if (s.restPrevMobile === false) {
+      await withTimeout(wc.executeJavaScript(
+        `(() => { const M = window.NC && NC.Mobile; if (M && M.set) M.set("off"); return true; })()`, true), 3000).catch(() => {});
+    }
+    s.restPrevMobile = null;
+    log("slot.psave", { slot: n, on: false, result: r });
     broadcast();
-    return { ok: !!r, result: r };
+    return { ok: true };
   } catch (e) {
     warn("slot.psave.failed", { slot: n, error: String(e && e.message) });
     return { ok: false, why: String(e && e.message) };
