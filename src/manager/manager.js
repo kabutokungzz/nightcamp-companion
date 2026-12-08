@@ -50,6 +50,38 @@ function bar(kind, pct, text) {
 }
 
 // the hero's other numbers: the server's weight, the most worn piece, AUTO, bottles, channel, death
+function hudHTML(h) {
+  return skillsHTML(h) + bottlesHTML(h) + buffsHTML(h);
+}
+
+function skillsHTML(h) {
+  const list = h.skills || [];
+  if (!list.length) return "";
+  const cells = list.map((s) => {
+    if (s.empty || !s.icon) return `<span class="ico empty" title="ว่าง"></span>`;
+    const cd = Number(s.cd) > 0 && s.cdText ? `<i>${esc(s.cdText)}</i>` : "";
+    return `<span class="ico${cd ? " cooling" : ""}" title="${esc(s.name)}${s.lv ? " · " + esc(s.lv) : ""}">` +
+      `<img src="${esc(s.icon)}" alt="" loading="lazy"><b>${esc(String(s.k || "").toUpperCase())}</b>${cd}</span>`;
+  }).join("");
+  return `<div class="hud-row"><span class="hud-label">สกิล</span><div class="icons">${cells}</div></div>`;
+}
+
+function bottlesHTML(h) {
+  const list = h.bottles || [];
+  if (!list.length) return "";
+  const cells = list.map((x) => `<span class="ico${x.count > 0 ? "" : " empty"}" title="${esc(x.name)} · ${x.count}">` +
+    `<img src="${esc(x.icon)}" alt="" loading="lazy"><b>${x.count}</b></span>`).join("");
+  return `<div class="hud-row"><span class="hud-label">ยา</span><div class="icons">${cells}</div></div>`;
+}
+
+function buffsHTML(h) {
+  const list = h.buffs || [];
+  if (!list.length) return `<div class="hud-row"><span class="hud-label">บัฟ</span><span class="none">ไม่มี</span></div>`;
+  const cells = list.map((b) => `<span class="ico buff${b.bad ? " bad" : ""}" title="${esc(b.title || b.k)}">` +
+    (b.icon ? `<img src="${esc(b.icon)}" alt="" loading="lazy">` : "") + `<b>${esc(b.t)}</b></span>`).join("");
+  return `<div class="hud-row"><span class="hud-label">บัฟ</span><div class="icons">${cells}</div></div>`;
+}
+
 function chipsHTML(h) {
   const out = [];
   const w = h.weight;
@@ -108,6 +140,7 @@ function bodyHTML(slot) {
         ${bar("xp", hero.xpPct, hero.xpText || "0%")}
       </div>
       <div class="chips">${chipsHTML(hero)}</div>
+      <div class="hud" data-f="hud">${hudHTML(hero)}</div>
       <div class="line-badge">${st.badgeBad ? esc(st.badge || "การเชื่อมต่อไม่ปกติ") : ""}</div>`;
   }
   if (kind === "game") {
@@ -156,6 +189,8 @@ function updateFields(card, slot) {
   set("xp", hero.xpPct, hero.xpText || "0%");
   const chips = card.querySelector(".chips");
   if (chips) chips.innerHTML = chipsHTML(hero);
+  const hudEl = card.querySelector('[data-f="hud"]');
+  if (hudEl) hudEl.innerHTML = hudHTML(hero);
 }
 
 function render() {

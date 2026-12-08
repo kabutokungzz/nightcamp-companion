@@ -117,6 +117,7 @@ const PROBE_JS = `(() => {
     out.badgeBad = badge.classList.contains("bad") || badge.classList.contains("wait");
   }
   out.online = out.net === "online";
+  const abs = (u) => { try { return u ? new URL(String(u), location.href).href : ""; } catch (e) { return ""; } };
   if (out.online && !out.lobby && !out.login && !out.intro && p && NC.HudView && typeof NC.HudView.hero === "function") {
     try {
       const h = NC.HudView.hero(p);
@@ -131,6 +132,23 @@ const PROBE_JS = `(() => {
         if (du) dur = Object.keys(du).map(function (k) { return { slot: k, v: Math.max(0, Math.min(100, Math.round(du[k]))) }; })
           .sort(function (a, b) { return a.v - b.v; });
       } catch (e) { /* the hero still shows */ }
+      let skills = [], pots = [], buffs = [];
+      try {
+        skills = NC.HudView.slots(p).map(function (s) {
+          return { k: s.k, name: s.name || "", icon: abs(s.icon), cd: s.cd | 0, cdText: s.cdText || "", lv: s.lv || "", empty: !!s.empty, ult: !!s.ult };
+        });
+      } catch (e) { /* no skill bar */ }
+      try {
+        pots = [1, 2, 3, 4].map(function (n) {
+          const x = NC.HudView.pot(p, n) || {};
+          return { n: n, name: x.name || "", icon: abs(x.icon), count: x.count | 0, cd: x.cd | 0, empty: !!x.empty };
+        });
+      } catch (e) { /* no bottles */ }
+      try {
+        buffs = (NC.HudBuffs ? NC.HudBuffs.list(p) : []).map(function (b) {
+          return { k: b.k, kind: b.kind || "", icon: abs(b.icon), t: b.t || "", title: b.title || "", bad: !!b.bad };
+        });
+      } catch (e) { /* no buffs row */ }
       out.hero = {
         name: h.name, job: h.job, lv: h.lv, jobLv: h.jobLv,
         hp: h.hp, maxHp: h.maxHp, sp: h.sp, maxSp: h.maxSp,
@@ -144,7 +162,10 @@ const PROBE_JS = `(() => {
         rtt: (NC.Online && NC.Online.rtt != null) ? Math.round(NC.Online.rtt) : null,
         pots: { red: p.potions | 0, blue: p.spPotions | 0 },
         weight: weight,
-        dur: dur
+        dur: dur,
+        skills: skills,
+        bottles: pots,
+        buffs: buffs
       };
     } catch (e) { out.hero = { error: String(e && e.message) }; }
   }
@@ -384,7 +405,41 @@ function snapshot() {
       status: (s && s.status) || { kind: "closed" },
     });
   }
+  if (process.env.NC_FIXTURE === "1") fixture(list);
   return { app: { version: app.getVersion(), maxSlots: MAX_SLOTS, gameUrl: GAME_URL, logDir }, slots: list };
+}
+
+// A demo card for UI work without a login (NC_FIXTURE=1). Never runs in the shipped path.
+function fixture(list) {
+  const svg = (c, ch) => "data:image/svg+xml;charset=utf-8," + encodeURIComponent(
+    `<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><rect width="64" height="64" rx="12" fill="${c}"/><text x="32" y="43" font-size="30" text-anchor="middle" fill="#fff" font-family="sans-serif">${ch}</text></svg>`);
+  const icons = [["#b45309", "Q"], ["#1d4ed8", "E"], ["#7c3aed", "R"], ["#b91c1c", "F"], ["#047857", "3"], ["#0e7490", "4"], ["#a16207", "5"], ["#9d174d", "6"]];
+  const first = list[0];
+  if (!first) return;
+  first.open = true;
+  first.parked = false;
+  first.status = {
+    kind: "game", account: "demo@nightcamp.app", map: "ค่ายกลางป่า", online: true, badgeBad: false, badge: "",
+    hero: {
+      name: "Apophis", job: "อัศวิน", lv: 86, jobLv: 40, hp: 12345, maxHp: 14320, sp: 800, maxSp: 900,
+      hpPct: 86.2, spPct: 88.9, xpPct: 55.7, xpText: "55.73%", jxpText: "12.4%", coins: "1,234,567",
+      auto: true, dead: false, sit: false, ch: "3", rtt: 41, pots: { red: 12, blue: 7 },
+      weight: { w: 3120, cap: 4200, pct: 74, band: 1, note: "HP/SP ไม่ฟื้นเอง" },
+      dur: [{ slot: "weapon", v: 12 }, { slot: "top", v: 64 }],
+      skills: icons.map(([c, k], i) => ({ k: k.toLowerCase(), name: "สกิล " + k, icon: svg(c, k), cd: i === 2 ? 4 : 0, cdText: i === 2 ? "4.2" : "", lv: "Lv" + (i + 1), empty: false, ult: i === 3 })),
+      bottles: [
+        { n: 1, name: "ยาแดง", icon: svg("#b91c1c", "1"), count: 12 },
+        { n: 2, name: "ยาฟ้า", icon: svg("#1d4ed8", "2"), count: 7 },
+        { n: 3, name: "ช่องลัด", icon: svg("#374151", "9"), count: 0 },
+        { n: 4, name: "ช่องลัด", icon: svg("#374151", "0"), count: 0 },
+      ],
+      buffs: [
+        { k: "meal", kind: "food", icon: svg("#a16207", "F"), t: "12m", title: "อาหาร" },
+        { k: "bless", kind: "skill", icon: svg("#7c3aed", "B"), t: "8m", title: "พร" },
+        { k: "pot", kind: "pot", icon: svg("#047857", "P"), t: "3m", title: "ยาบัฟ" },
+      ],
+    },
+  };
 }
 
 function broadcast() {
@@ -470,7 +525,7 @@ if (!gotLock) {
 
     const wantOpen = [];
     for (let n = 1; n <= MAX_SLOTS; n++) if (slotState(n).open) wantOpen.push(n);
-    for (const n of wantOpen) createSlot(n);
+    if (process.env.NC_FIXTURE !== "1") for (const n of wantOpen) createSlot(n);
 
     pollTimer = setInterval(() => { for (const s of slots.values()) probeSlot(s); }, POLL_MS);
 
