@@ -17,7 +17,7 @@ const fs = require("node:fs");
 
 const GAME_URL = (process.env.NC_GAME_URL || "https://play.nightcamp.app/").trim();
 const GAME_ORIGIN = new URL(GAME_URL).origin;
-const MAX_SLOTS = 2; // the server's own device cap is 2 game windows per machine
+const MAX_SLOTS = Math.max(1, Math.min(4, Number(process.env.NC_SLOTS) || 4)); // the game's own device cap decides how many may enter the world
 const POLL_MS = 2000;
 const PROBE_TIMEOUT_MS = 4000;
 
@@ -620,6 +620,7 @@ function createManager() {
   managerWin.loadFile(path.join(__dirname, "manager", "index.html"));
   managerWin.once("ready-to-show", () => {
     managerWin.show();
+    log("manager.ready", { shot: !!process.env.NC_SHOT });
     if (process.env.NC_SHOT) {
       setTimeout(async () => {
         try {
