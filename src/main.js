@@ -475,20 +475,32 @@ async function setPowerSave(n, on) {
 
 function snapshot() {
   const list = [];
+  const mem = new Map();
+  let totalMem = 0;
+  try {
+    for (const m of app.getAppMetrics()) {
+      const mb = Math.round(((m.memory && m.memory.workingSetSize) || 0) / 1024);
+      if (m.pid) mem.set(m.pid, mb);
+      totalMem += mb;
+    }
+  } catch { /* metrics unavailable */ }
   for (let n = 1; n <= MAX_SLOTS; n++) {
     const s = slots.get(n);
     const st = slotState(n);
+    let pid = 0;
+    try { pid = s && s.win && !s.win.isDestroyed() ? s.win.webContents.getOSProcessId() : 0; } catch { pid = 0; }
     list.push({
       n,
       open: !!(s && s.win && !s.win.isDestroyed()),
       parked: !!(s && s.parked),
       mobile: !!st.mobile,
       asleep: !!st.asleep,
+      memMB: (pid && mem.get(pid)) || 0,
       status: (s && s.status) || { kind: st.asleep ? "asleep" : "closed" },
     });
   }
   if (process.env.NC_FIXTURE === "1") fixture(list);
-  return { app: { version: app.getVersion(), maxSlots: MAX_SLOTS, gameUrl: GAME_URL, logDir }, slots: list };
+  return { app: { version: app.getVersion(), maxSlots: MAX_SLOTS, gameUrl: GAME_URL, logDir, memMB: totalMem }, slots: list };
 }
 
 // A demo card for UI work without a login (NC_FIXTURE=1). Never runs in the shipped path.
@@ -502,6 +514,7 @@ function fixture(list) {
   first.parked = false;
   first.mobile = true;
   first.asleep = false;
+  first.memMB = 1218;
   first.status = {
     kind: "game", account: "demo@nightcamp.app", map: "ค่ายกลางป่า", online: true, badgeBad: false, badge: "",
     mobileOn: true, psave: false,

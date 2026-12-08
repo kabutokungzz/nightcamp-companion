@@ -27,6 +27,11 @@ function fmt(n) {
   return Number.isFinite(v) ? Math.round(v).toLocaleString("en-US") : "—";
 }
 
+function fmtMB(mb) {
+  const v = Number(mb) || 0;
+  return v >= 1024 ? (v / 1024).toFixed(1) + " GB" : Math.round(v) + " MB";
+}
+
 function kindOf(slot) {
   if (slot.asleep) return "asleep";
   if (!slot.open) return "closed";
@@ -85,8 +90,9 @@ function buffsHTML(h) {
   return `<div class="hud-row"><span class="hud-label">บัฟ</span><div class="icons">${cells}</div></div>`;
 }
 
-function chipsHTML(h) {
+function chipsHTML(h, memMB) {
   const out = [];
+  if (memMB > 0) out.push(`<span class="chip" title="หน่วยความจำของหน้าจอนี้ (working set)">RAM ${fmtMB(memMB)}</span>`);
   const w = h.weight;
   if (w && w.cap > 0) {
     const tone = w.band >= 4 ? "bad" : w.band >= 2 ? "warn" : "";
@@ -98,7 +104,6 @@ function chipsHTML(h) {
     out.push(`<span class="chip ${d.v <= 0 ? "bad" : "warn"}">${d.v <= 0 ? nm + "แตก" : nm + " " + d.v + "%"}</span>`);
   }
   out.push(`<span class="chip ${h.auto ? "good" : ""}">AUTO ${h.auto ? "เปิด" : "ปิด"}</span>`);
-  if (h.pots) out.push(`<span class="chip">ยา ${h.pots.red}/${h.pots.blue}</span>`);
   if (h.ch) out.push(`<span class="chip">CH ${esc(h.ch)}${h.rtt != null ? " · " + h.rtt + "ms" : ""}</span>`);
   if (h.coins) out.push(`<span class="chip">เหรียญ ${esc(h.coins)}</span>`);
   if (h.dead) out.push(`<span class="chip bad">ตาย · รอฟื้น</span>`);
@@ -147,7 +152,7 @@ function bodyHTML(slot) {
         ${bar("sp", hero.spPct, `${fmt(hero.sp)} / ${fmt(hero.maxSp)}`)}
         ${bar("xp", hero.xpPct, hero.xpText || "0%")}
       </div>
-      <div class="chips">${chipsHTML(hero)}</div>
+      <div class="chips">${chipsHTML(hero, slot.memMB)}</div>
       <div class="hud" data-f="hud">${hudHTML(hero)}</div>
       <div class="line-badge">${st.badgeBad ? esc(st.badge || "การเชื่อมต่อไม่ปกติ") : ""}</div>`;
   }
@@ -210,7 +215,7 @@ function updateFields(card, slot) {
   set("sp", hero.spPct, `${fmt(hero.sp)} / ${fmt(hero.maxSp)}`);
   set("xp", hero.xpPct, hero.xpText || "0%");
   const chips = card.querySelector(".chips");
-  if (chips) chips.innerHTML = chipsHTML(hero);
+  if (chips) chips.innerHTML = chipsHTML(hero, slot.memMB);
   const hudEl = card.querySelector('[data-f="hud"]');
   if (hudEl) hudEl.innerHTML = hudHTML(hero);
 }
@@ -236,7 +241,7 @@ function render() {
   const open = S.slots.filter((s) => s.open).length;
   $("#open-all").disabled = S.slots.every((s) => s.open);
   $("#sleep-all").disabled = open === 0;
-  $("#meta").textContent = `v${S.app.version} · ${S.app.maxSlots} จอ · ${S.app.gameUrl}`;
+  $("#meta").textContent = `v${S.app.version} · ${S.app.maxSlots} จอ · RAM ${fmtMB(S.app.memMB)} · ${S.app.gameUrl}`;
 }
 
 async function apply(promise) {
