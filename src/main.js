@@ -226,6 +226,7 @@ async function probeSlot(s) {
       new Promise((_, reject) => setTimeout(() => reject(new Error("probe timeout")), PROBE_TIMEOUT_MS)),
     ]);
     setStatus(s, deriveStatus(r));
+    maybeSafety(s);
   } catch {
     if (s.status.kind !== "loading") setStatus(s, { kind: "loading" });
     // navigation in flight or a busy page: the next tick reads it again
@@ -544,6 +545,57 @@ async function openAutoSet(n) {
   broadcast();
 }
 
+// ---- the AUTO switch and the emergency drink (the support mode's own potion step
+// only runs while the friend stands still; on a follow/warp walk it never drinks) ----
+async function setAuto(n, on) {
+  const s = slots.get(n);
+  if (!s || !s.win || s.win.isDestroyed()) return;
+  try {
+    const r = await s.win.webContents.executeJavaScript(
+      `(() => {
+        const A = window.NC && NC.Auto, g = window.NC && NC.game;
+        if (!A || !g || typeof A.toggle !== "function") return "unsupported";
+        if (!!A.on === ${on ? "true" : "false"}) return "already";
+        A.toggle(g);
+        return !!A.on;
+      })()`, true);
+    log("slot.auto", { slot: n, on: !!on, result: r });
+  } catch (e) { warn("slot.auto.failed", { slot: n, error: String(e && e.message) }); }
+  broadcast();
+}
+
+function setSafety(n, on) {
+  const st = slotState(n);
+  st.safety = !!on;
+  saveState();
+  log("slot.safety", { slot: n, on: !!on });
+  broadcast();
+}
+
+function maybeSafety(s) {
+  const st = slotState(s.n);
+  if (!st.safety) return;
+  const h = s.status && s.status.hero;
+  if (!h || s.status.kind !== "game" || h.dead || h.sit) return;
+  const now = Date.now();
+  if (now - (s.lastDrink || 0) < 2600) return;
+  const red = (h.bottles && h.bottles[0] && h.bottles[0].count) | 0;
+  const blue = (h.bottles && h.bottles[1] && h.bottles[1].count) | 0;
+  let color = "";
+  if (h.hpPct <= 40 && red > 0) color = "red";
+  else if (h.spPct <= 20 && blue > 0) color = "blue";
+  if (!color) return;
+  s.lastDrink = now;
+  s.win.webContents.executeJavaScript(
+    `(() => {
+      const NC = window.NC;
+      if (!NC || !NC.drinkPotion) return false;
+      return !!NC.drinkPotion(NC.game, NC.game.player, ${JSON.stringify(color)});
+    })()`, true)
+    .then((ok) => { if (ok) log("slot.safety.drink", { slot: s.n, color: color, hp: h.hpPct, sp: h.spPct }); })
+    .catch(() => { /* the next probe tries again */ });
+}
+
 function snapshot() {
   const list = [];
   const mem = new Map();
@@ -566,6 +618,7 @@ function snapshot() {
       parked: !!(s && s.parked),
       mobile: !!st.mobile,
       asleep: !!st.asleep,
+      safety: !!st.safety,
       memMB: (pid && mem.get(pid)) || 0,
       status: (s && s.status) || { kind: st.asleep ? "asleep" : "closed" },
     });
@@ -586,6 +639,7 @@ function fixture(list) {
   first.mobile = true;
   first.asleep = false;
   first.memMB = 1218;
+  first.safety = true;
   first.status = {
     kind: "game", account: "demo@nightcamp.app", map: "ค่ายกลางป่า", online: true, badgeBad: false, badge: "",
     mobileOn: true, psave: false, gfx: "mid",
@@ -701,6 +755,8 @@ if (!gotLock) {
     ipcMain.handle("nc:slot/gfx", async (_e, n, mode) => { if (validSlot(n)) await setGfx(n, String(mode || "")); return snapshot(); });
     ipcMain.handle("nc:slot/logout", async (_e, n) => { if (validSlot(n)) await logoutSlot(n); return snapshot(); });
     ipcMain.handle("nc:slot/autoset", async (_e, n) => { if (validSlot(n)) await openAutoSet(n); return snapshot(); });
+    ipcMain.handle("nc:slot/auto", async (_e, n, on) => { if (validSlot(n)) await setAuto(n, !!on); return snapshot(); });
+    ipcMain.handle("nc:slot/safety", (_e, n, on) => { if (validSlot(n)) setSafety(n, !!on); return snapshot(); });
     ipcMain.handle("nc:logs", () => { shell.openPath(logDir); return true; });
     ipcMain.handle("nc:quit", () => { quitting = true; app.quit(); return true; });
 

@@ -134,8 +134,8 @@ function chipsHTML(h, memMB) {
 
 function sigOf(slot) {
   const st = slot.status || {};
-  return [slot.open, slot.parked, slot.mobile, slot.asleep, st.kind, st.account, st.hero && st.hero.name, st.hero && st.hero.lv,
-    st.online, st.badgeBad, st.badge, st.map, st.error, st.psave, st.mobileOn, st.gfx].join("|");
+  return [slot.open, slot.parked, slot.mobile, slot.asleep, slot.safety, st.kind, st.account, st.hero && st.hero.name, st.hero && st.hero.lv,
+    st.hero && st.hero.auto, st.online, st.badgeBad, st.badge, st.map, st.error, st.psave, st.mobileOn, st.gfx].join("|");
 }
 
 function bodyHTML(slot) {
@@ -169,7 +169,7 @@ function bodyHTML(slot) {
       <div class="kv"><span>บัญชี</span><b>${esc(st.account || "—")}</b></div>
       <div class="kv"><span>แผนที่</span><b>${esc(st.map || "—")}</b></div>
       <div class="rowline"><span class="hud-label">ภาพ</span><div class="seg">${segHTML(st.gfx)}</div><span class="spacer"></span><button class="btn tiny ghost" data-act="logout" title="ออกจากระบบของช่องนี้ เพื่อสลับบัญชี">ลืมบัญชี</button></div>
-      <div class="rowline"><span class="hud-label">AUTO</span><span class="note">${esc(autoSummary(hero.autoSet))}</span><span class="spacer"></span><button class="btn tiny ghost" data-act="autoset" title="เปิดหน้าตั้งค่า AUTO ของเกม: ซ่อมที่เมือง ขายของ เติมยา">ตั้งค่า AUTO</button></div>
+      <div class="rowline"><span class="hud-label">AUTO</span><span class="note">${esc(autoSummary(hero.autoSet))}</span><span class="spacer"></span><button class="btn tiny ${hero.auto ? "on" : ""}" data-act="auto" title="เปิด/ปิดออโต้ฟาร์ม (เหมือนกด Z)">AUTO: ${hero.auto ? "เปิด" : "ปิด"}</button><button class="btn tiny ${slot.safety ? "on" : ""}" data-act="safety" title="HP ≤40% หรือ SP ≤20% ให้ดื่มยาให้เอง (ตัวซัพเดินตามแล้วไม่ดื่มยา)">ยา: ${slot.safety ? "เปิด" : "ปิด"}</button><button class="btn tiny ghost" data-act="autoset" title="เปิดหน้าตั้งค่า AUTO ของเกม: ซ่อมที่เมือง ขายของ เติมยา">ตั้งค่า</button></div>
       <div class="bars">
         ${bar("hp", hero.hpPct, `${fmt(hero.hp)} / ${fmt(hero.maxHp)}`)}
         ${bar("sp", hero.spPct, `${fmt(hero.sp)} / ${fmt(hero.maxSp)}`)}
@@ -287,6 +287,8 @@ document.addEventListener("click", (e) => {
   else if (act === "psave") apply(nc.psave(n, card.querySelector('[data-act="psave"]').textContent.includes("พักจอ")));
   else if (act === "gfx") apply(nc.gfx(n, btn.dataset.mode));
   else if (act === "autoset") apply(nc.autoset(n));
+  else if (act === "auto") apply(nc.auto(n, !btn.textContent.includes("เปิด")));
+  else if (act === "safety") apply(nc.safety(n, !btn.textContent.includes("เปิด")));
   else if (act === "logout") { if (confirm("ลืมบัญชีของช่องนี้? ต้องล็อกอินใหม่เพื่อเปลี่ยนบัญชี")) apply(nc.logout(n)); }
   else if (act === "reload") apply(nc.reload(n));
   else if (act === "close") apply(nc.close(n));
