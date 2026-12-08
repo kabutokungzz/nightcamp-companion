@@ -38,15 +38,16 @@ const userData = app.getPath("userData");
 const logDir = path.join(userData, "logs");
 const sleepDir = path.join(userData, "sleep");
 const stateFile = path.join(userData, "state.json");
-try { fs.mkdirSync(logDir, { recursive: true }); } catch { /* ignore */ }
 try { fs.mkdirSync(sleepDir, { recursive: true }); } catch { /* ignore */ }
 
 const DAY = () => new Date().toISOString().slice(0, 10);
 const stamp = () => new Date().toISOString();
 
 function writeLog(level, ev, data) {
+  if (!state.logging) return;
   const rec = { t: stamp(), lv: level, ev, ...(data || {}) };
   try {
+    fs.mkdirSync(logDir, { recursive: true });
     fs.appendFileSync(path.join(logDir, `companion-${DAY()}.jsonl`), JSON.stringify(rec) + "\n");
     const tail = data && Object.keys(data).length ? " " + JSON.stringify(data) : "";
     fs.appendFileSync(path.join(logDir, `companion-${DAY()}.log`), `${rec.t} ${level.toUpperCase().padEnd(4)} ${ev}${tail}\n`);
@@ -59,13 +60,18 @@ const logErr = (ev, data) => writeLog("error", ev, data);
 // ---------------------------------------------------------------- state file
 
 function loadState() {
+  let had = false;
   try {
     const raw = JSON.parse(fs.readFileSync(stateFile, "utf8"));
     if (raw && typeof raw === "object") {
+      had = true;
       if (raw.slots && typeof raw.slots === "object") state.slots = raw.slots;
       if (raw.manager && typeof raw.manager === "object") state.manager = raw.manager;
+      if (typeof raw.logging === "boolean") state.logging = raw.logging;
     }
   } catch { /* first run */ }
+  // a machine that already had this app keeps logging; a fresh install (another person's PC) starts quiet
+  if (typeof state.logging !== "boolean") state.logging = had;
   for (let n = 1; n <= MAX_SLOTS; n++) slotState(n);
 }
 
@@ -582,6 +588,15 @@ async function openAutoSet(n) {
 
 // ---- the AUTO switch and the emergency drink (the support mode's own potion step
 // only runs while the friend stands still; on a follow/warp walk it never drinks) ----
+function setLogging(on) {
+  const next = !!on;
+  if (!next && state.logging) log("log.off", {});
+  state.logging = next;
+  saveState();
+  if (next) log("log.on", {});
+  broadcast();
+}
+
 async function setAuto(n, on) {
   const s = slots.get(n);
   if (!s || !s.win || s.win.isDestroyed()) return;
@@ -599,8 +614,7 @@ async function setAuto(n, on) {
   broadcast();
 }
 
-function setSafety(n, on) {
-  const st = slotState(n);
+function setSafety(n, on) {  const st = slotState(n);
   st.safety = !!on;
   saveState();
   log("slot.safety", { slot: n, on: !!on });
@@ -682,7 +696,7 @@ function snapshot() {
     });
   }
   if (process.env.NC_FIXTURE === "1") fixture(list);
-  return { app: { version: app.getVersion(), maxSlots: MAX_SLOTS, gameUrl: GAME_URL, logDir, memMB: totalMem }, slots: list };
+  return { app: { version: app.getVersion(), maxSlots: MAX_SLOTS, gameUrl: GAME_URL, logDir, memMB: totalMem, logging: !!state.logging }, slots: list };
 }
 
 // A demo card for UI work without a login (NC_FIXTURE=1). Never runs in the shipped path.
@@ -824,6 +838,7 @@ if (!gotLock) {
       return snapshot();
     });
     ipcMain.handle("nc:logs", () => { shell.openPath(logDir); return true; });
+    ipcMain.handle("nc:logging", (_e, on) => { setLogging(!!on); return snapshot(); });
     ipcMain.handle("nc:quit", () => { quitting = true; app.quit(); return true; });
 
     createManager();

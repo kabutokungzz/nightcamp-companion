@@ -282,6 +282,11 @@ function render() {
   const open = S.slots.filter((s) => s.open).length;
   $("#open-all").disabled = S.slots.every((s) => s.open);
   $("#sleep-all").disabled = open === 0;
+  const lg = $("#logging");
+  if (lg) {
+    lg.textContent = `log: ${S.app.logging ? "เปิด" : "ปิด"}`;
+    lg.classList.toggle("on", !!S.app.logging);
+  }
   $("#meta").textContent = `v${S.app.version} · ${S.app.maxSlots} จอ · RAM ${fmtMB(S.app.memMB)} · ${S.app.gameUrl}`;
 }
 
@@ -336,6 +341,10 @@ $("#sleep-all").addEventListener("click", async () => {
 });
 
 $("#logs").addEventListener("click", () => window.nc.openLogs());
+
+$("#logging").addEventListener("click", () => {
+  if (S) window.nc.logging(!S.app.logging);
+});
 
 (async () => {
   S = await window.nc.getState();

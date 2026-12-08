@@ -20,6 +20,7 @@ contextBridge.exposeInMainWorld("nc", {
   safety: (n, on) => ipcRenderer.invoke("nc:slot/safety", n, on),
   autocfg: (n, cfg) => ipcRenderer.invoke("nc:slot/autocfg", n, cfg),
   openLogs: () => ipcRenderer.invoke("nc:logs"),
+  logging: (on) => ipcRenderer.invoke("nc:logging", on),
   quit: () => ipcRenderer.invoke("nc:quit"),
   onUpdate: (cb) => {
     const handler = (_e, s) => cb(s);
