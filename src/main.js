@@ -33,28 +33,16 @@ const state = { slots: {}, manager: null };
 
 app.setName("Night Camp Monitor");
 // the owner's browser is Thai; the game follows the browser's language
-if (!process.env.NC_LANG) app.commandLine.appendSwitch("lang", "th-TH");
-const userData = app.getPath("userData");
-const logDir = path.join(userData, "logs");
+if (!process.env.NC_LANG) app.commandLine.appendSwitch("lang", "th-TH");const userData = app.getPath("userData");
 const sleepDir = path.join(userData, "sleep");
 const stateFile = path.join(userData, "state.json");
-try { fs.mkdirSync(logDir, { recursive: true }); } catch { /* ignore */ }
 try { fs.mkdirSync(sleepDir, { recursive: true }); } catch { /* ignore */ }
 
-const DAY = () => new Date().toISOString().slice(0, 10);
-const stamp = () => new Date().toISOString();
-
-function writeLog(level, ev, data) {
-  const rec = { t: stamp(), lv: level, ev, ...(data || {}) };
-  try {
-    fs.appendFileSync(path.join(logDir, `companion-${DAY()}.jsonl`), JSON.stringify(rec) + "\n");
-    const tail = data && Object.keys(data).length ? " " + JSON.stringify(data) : "";
-    fs.appendFileSync(path.join(logDir, `companion-${DAY()}.log`), `${rec.t} ${level.toUpperCase().padEnd(4)} ${ev}${tail}\n`);
-  } catch { /* a full disk must not stop the game */ }
-}
-const log = (ev, data) => writeLog("info", ev, data);
-const warn = (ev, data) => writeLog("warn", ev, data);
-const logErr = (ev, data) => writeLog("error", ev, data);
+// v0.5.3: no log files. The app is shared to other machines, so nothing is written
+// to disk; a developer running it unpackaged still sees errors in the console.
+const log = () => {};
+const warn = () => {};
+const logErr = (...args) => { if (!app.isPackaged) console.error("[nc]", ...args); };
 
 // ---------------------------------------------------------------- state file
 
@@ -682,7 +670,7 @@ function snapshot() {
     });
   }
   if (process.env.NC_FIXTURE === "1") fixture(list);
-  return { app: { version: app.getVersion(), maxSlots: MAX_SLOTS, gameUrl: GAME_URL, logDir, memMB: totalMem }, slots: list };
+  return { app: { version: app.getVersion(), maxSlots: MAX_SLOTS, gameUrl: GAME_URL, memMB: totalMem }, slots: list };
 }
 
 // A demo card for UI work without a login (NC_FIXTURE=1). Never runs in the shipped path.
@@ -802,7 +790,7 @@ if (!gotLock) {
   app.whenReady().then(() => {
     Menu.setApplicationMenu(null);
     loadState();
-    log("app.start", { version: app.getVersion(), gameUrl: GAME_URL, maxSlots: MAX_SLOTS, logDir, electron: process.versions.electron });
+  log("app.start", { version: app.getVersion(), gameUrl: GAME_URL, maxSlots: MAX_SLOTS, electron: process.versions.electron });
 
     ipcMain.handle("nc:state", () => snapshot());
     ipcMain.handle("nc:slot/open", (_e, n) => { if (validSlot(n)) createSlot(n, { focus: true }); return snapshot(); });
@@ -823,7 +811,6 @@ if (!gotLock) {
       if (validSlot(n) && cfg && typeof cfg === "object") await setAutoCfg(n, cfg);
       return snapshot();
     });
-    ipcMain.handle("nc:logs", () => { shell.openPath(logDir); return true; });
     ipcMain.handle("nc:quit", () => { quitting = true; app.quit(); return true; });
 
     createManager();
