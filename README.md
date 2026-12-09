@@ -7,7 +7,7 @@
 > ไม่ใช่ผลิตภัณฑ์ทางการ ไม่เกี่ยวข้องกับผู้ให้บริการเกม
 > อ่านเฉพาะข้อความ/ค่าที่ผู้เล่นมองเห็นบนหน้าจออยู่แล้ว (HUD ของเกม) ไม่ส่งคำสั่งเข้าเซิร์ฟเวอร์ ไม่แตะไฟล์เกม
 
-## ทำอะไรได้ (v0.9.2)
+## ทำอะไรได้ (v0.10.0)
 
 - **2 จอ**: แยก session กันโดยสิ้นเชิง (คุกกี้ / localStorage / sessionStorage คนละชุด → คนละบัญชี) มีปุ่ม `เปิดทั้งหมด` / `หลับทั้งหมด` / `พักทั้งหมด` / `ปลุกทั้งหมด` บนหัวหน้าต่าง (ปลุกทั้งหมดรวมช่องที่หลับ)
 - **ทุกปุ่มบอกผล**: สวิตช์โชว์ `เปิด/ปิด` บนปุ่มตรง ๆ (มือถือ / AUTO / ยา / กันตัว / พักจอ) และทุกการกดมีข้อความยืนยันหรือแจ้งว่าไม่สำเร็จ — ค่าที่โชว์อ่านกลับจากเกม ไม่ใช่แค่จำว่ากดแล้ว
@@ -34,7 +34,22 @@
 
 ```
 src/
-  main.js              โปรเซสหลัก: หน้าต่าง, partition ต่อช่อง, poll สถานะ, IPC, log, stats
+  main.js              จุดประกอบ: โหลด state, ลงทะเบียน IPC, เปิด Manager, เริ่ม poll
+  main/
+    env.js             ค่าคงที่ + path ของเกม/ไฟล์ (ไม่แตะ state)
+    electron.js        ทางเดียวที่ออกไป Electron (เปลี่ยนเป็น mock ได้ตอนเทสต์)
+    store.js           state.json, ช่องที่เปิดอยู่, บัญชีที่จำไว้ (DPAPI), validSlot
+    log.js             companion-<วัน>.log + .jsonl และสวิตช์เปิด/ปิด
+    stats.js           สถิติต่อวัน/ชั่วโมง, CSV, CSV path
+    scripts.js         สคริปต์อ่านหน้าเกม (PROBE_JS) และเก็บ tab storage ตอนหลับ
+    probe.js           อ่านสถานะทุก 2 วิ, deriveStatus, เปลี่ยนสถานะ/เหตุการณ์
+    snapshot.js        ข้อมูลที่ส่งให้ Manager + broadcast
+    notify.js          Windows toast (หลุด/ตาย/HP ต่ำ) + rate limit
+    auto.js            AUTO/ยาฉุกเฉิน/กันตัว/ตั้งค่า AUTO/ขาย-ซื้อ
+    windows.js         เปิด/ปิด/หลับ/ปลุก/มือถือ/พักจอ/ภาพ/ออกระบบ/บีบแรม
+    autologin.js       กรอกฟอร์มล็อกอินของเกม (ตรวจ captcha ไม่ข้าม)
+    manager.js         หน้าต่าง Manager (ล็อกการนำทาง, จำขนาด)
+    ipc.js             ทุก channel ที่ preload เรียก
   game-preload.js      ตั้งค่าสวิตช์ HUD มือถือก่อนสคริปต์เกม
   manager-preload.js   สะพาน IPC ของหน้า Manager (รวม notify / stats / autologin)
   manager/
@@ -53,7 +68,7 @@ docs/
 ```powershell
 npm install
 npm start
-npm run dist      # dist\Night Camp Monitor 0.9.2.exe (portable)
+npm run dist      # dist\Night Camp Monitor 0.10.0.exe (portable)
 ```
 
 ## ไฟล์ log
