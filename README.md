@@ -1,6 +1,7 @@
 # Night Camp Monitor
 
-![หน้า Manager — ข้อมูลจำลอง](docs/screenshot.png)
+<p align="center"><img src="docs/screenshot.png" width="900" alt="หน้า Manager — ข้อมูลจำลอง"></p>
+<p align="center"><sub>ภาพจำลองจากหน้าจอจริง — ชื่อ/บัญชี/ตัวเลขทั้งหมดเป็นข้อมูลสมมติ</sub></p>
 
 ตัวช่วยส่วนตัวสำหรับเกมเว็บ **Night Camp** (play.nightcamp.app) — เปิดเกมได้ 2 จอ (คนละบัญชี) ดูสถานะรวมในหน้าเดียว ตั้ง AUTO/ขายของ/ซัพพอร์ตจากหน้าเดียว และ "พักจอ" ได้โดยไม่ต้องปิดเกม
 
