@@ -21,7 +21,7 @@ let GAME_ORIGIN = "https://play.nightcamp.app";
 try { GAME_ORIGIN = new URL(GAME_URL).origin; } catch { console.error("[nc] bad NC_GAME_URL:", GAME_URL); }
 const MAX_SLOTS = 2; // the game's own cap is 2 windows per machine, so the app is built for the same two
 const POLL_MS = 2000;
-const PROBE_TIMEOUT_MS = 4000;
+const PROBE_TIMEOUT_MS = 12000; // a slow machine answers late; the card must not call that an error
 
 let managerWin = null;
 let quitting = false;
@@ -295,6 +295,7 @@ function deriveStatus(r) {
 
 async function probeSlot(s) {
   if (s.probing) return;
+  if (s.nextAt && Date.now() < s.nextAt) return;
   const win = s.win;
   if (!win || win.isDestroyed()) return;
   const wc = win.webContents;
@@ -303,6 +304,7 @@ async function probeSlot(s) {
     return;
   }
   s.probing = true;
+  const t0 = Date.now();
   let tid = null;
   try {
     const r = await Promise.race([
@@ -311,19 +313,23 @@ async function probeSlot(s) {
     ]);
     setStatus(s, deriveStatus(r));
     maybeSafety(s);
+    // a slow answer slows the polling of that screen only; a fast one keeps the 2 s tick
+    s.nextAt = Date.now() - t0 > 1500 ? Date.now() + 6000 : 0;
   } catch (e) {
     if (String(e && e.message) === "probe timeout") {
-      s.probingStuck = true;
-      setStatus(s, { kind: "error", error: "timeout" });
+      // the screen is busy, not broken: keep the last known status and try again later
+      if (!s.lastTimeout || Date.now() - s.lastTimeout > 60000) {
+        warn("slot.probe.timeout", { slot: s.n, waited: PROBE_TIMEOUT_MS });
+        s.lastTimeout = Date.now();
+      }
+      s.nextAt = Date.now() + 8000;
     } else if (s.status.kind !== "loading" && s.status.kind !== "error") {
       setStatus(s, { kind: "loading" });
     }
     // navigation in flight or a busy page: the next tick reads it again
   } finally {
     if (tid) clearTimeout(tid);
-    // a wedged renderer keeps its flag: a new probe every 2 s would only queue more work.
-    // did-finish-load and the reload button clear it.
-    if (!s.probingStuck) s.probing = false;
+    s.probing = false;
   }
 }
 
@@ -463,14 +469,23 @@ function createSlot(n, { focus = false, restore = false } = {}) {
   win.on("hide", () => { /* parked */ });
   win.on("move", () => { const b = win.getNormalBounds(); st.x = b.x; st.y = b.y; st.w = b.width; st.h = b.height; saveState(); });
   win.on("resize", () => { const b = win.getNormalBounds(); st.w = b.width; st.h = b.height; saveState(); });
-  win.on("unresponsive", () => { logErr("slot.unresponsive", { slot: n }); s.status = { kind: "error", error: "unresponsive" }; broadcast(); });
+  // a busy renderer is not a broken one: on a slow machine Electron fires this while the game
+  // is loading or hitching. Keep the last status; the card fixes itself when it answers again.
+  win.on("unresponsive", () => {
+    warn("slot.unresponsive", { slot: n });
+    s.nextAt = Date.now() + 5000;
+  });
+  win.on("responsive", () => {
+    log("slot.responsive", { slot: n });
+    s.nextAt = 0;
+  });
   win.on("render-process-gone", (_e, d) => { logErr("slot.renderer.gone", { slot: n, reason: d && d.reason }); s.status = { kind: "error", error: (d && d.reason) || "crashed" }; broadcast(); });
   win.webContents.on("did-fail-load", (_e, code, desc, url, main) => {
     if (main && code !== -3) logErr("slot.load.failed", { slot: n, code, desc: String(desc || "").slice(0, 120), url: String(url || "").slice(0, 200) });
   });
   win.webContents.on("did-finish-load", () => {
-    s.probingStuck = false;
     s.probing = false;
+    s.nextAt = 0;
     log("slot.loaded", { slot: n, url: String(win.webContents.getURL()).slice(0, 200) });
   });
 
