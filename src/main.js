@@ -523,6 +523,12 @@ function createSlot(n, { focus = false, restore = false } = {}) {
     s.probeGen = (s.probeGen || 0) + 1; // ignore reads that started before this navigation
     s.nextAt = 0;
     s.probeBackoff = 0;
+    const st = slotState(n);
+    if (st.pendingSupport) {
+      st.pendingSupport = false;
+      saveState();
+      applyMode(n, "support"); // the owner turned กันตัว off while the screen was closed
+    }
     log("slot.loaded", { slot: n, url: String(win.webContents.getURL()).slice(0, 200) });
   });
 
@@ -707,8 +713,8 @@ async function setMobile(n, on) {
       broadcast();
       return false;
     }
-    if (live === false) {
-      warn("slot.mobile.mismatch", { slot: n, on: want });
+    if (live !== null && live !== want) {
+      warn("slot.mobile.mismatch", { slot: n, on: want, live: live });
       broadcast();
       return false;
     }
@@ -886,9 +892,16 @@ async function applyMode(n, mode) {
 function setDefend(n, on) {
   const st = slotState(n);
   st.defend = !!on;
+  st.defendPaused = false;
   saveState();
   log("slot.defend", { slot: n, on: !!on });
-  if (!on && st.defendOn) { st.defendOn = false; applyMode(n, "support"); }
+  if (!on && st.defendOn) {
+    st.defendOn = false;
+    const s = slots.get(n);
+    if (s && s.win && !s.win.isDestroyed()) applyMode(n, "support");
+    else st.pendingSupport = true; // the next open puts the game back in support mode
+    saveState();
+  }
   broadcast();
 }
 
@@ -896,15 +909,21 @@ function maybeDefend(s) {
   const st = slotState(s.n);
   const h = s.status && s.status.hero;
   const a = h && h.autoSet;
-  // a mode the owner picked by hand wins over our temporary switch
-  if (st.defendOn && a && a.mode !== "farm") st.defendOn = false;
-  if (!st.defend || !a || s.status.kind !== "game" || !s.status.online || a.mode !== "support") return;
-  if (st.defendBusy) return;
+  if (!st.defend || !a || s.status.kind !== "game" || !s.status.online) {
+    if (st.defendOn && !st.defendBusy) st.defendOn = false;
+    return;
+  }
   const party = a.party || [];
   if (!party.length) return;
   const target = (a.supLock && party.find((p) => p.key === a.supLock)) || party.find((p) => p.leader) || null;
   if (!target || !target.map) return;
   const away = target.map !== (s.status.mapId || "");
+  // our switch is active only while the game is in farm mode; anything else is the owner's choice
+  if (st.defendOn && a.mode !== "farm") { st.defendOn = false; st.defendPaused = true; }
+  if (!away) st.defendPaused = false;
+  if (!st.defendOn && a.mode !== "support") return; // the owner farms by hand: leave it alone
+  if (st.defendPaused) return; // the owner picked support by hand while the friend is away
+  if (st.defendBusy) return;
   if (away === !!st.defendOn) return;
   st.defendBusy = true;
   const mode = away ? "farm" : "support";
@@ -1109,6 +1128,9 @@ async function setSellCfg(n, p) {
   if (typeof p.keepLuck === "boolean") patch.keepLuck = p.keepLuck;
   if (typeof p.matAuto === "boolean") patch.matAuto = p.matAuto;
   if ([0, 5, 10, 20, 50, 100, 200, 500, 1000].includes(p.matPrice)) patch.matPrice = p.matPrice;
+  // the game turns matAuto off whenever a price line or per-material rules are set; asking for
+  // both in one patch would come back changed and read like a failed save
+  if (patch.matAuto === true && patch.matPrice > 0) delete patch.matAuto;
   if (typeof p.buy === "boolean") patch.buy = p.buy;
   if (Number.isFinite(p.red)) patch.red = Math.max(0, Math.min(300, Math.round(p.red / 10) * 10));
   if (Number.isFinite(p.blue)) patch.blue = Math.max(0, Math.min(300, Math.round(p.blue / 10) * 10));
@@ -1137,10 +1159,9 @@ async function setSellCfg(n, p) {
       })()`, true), 5000);
     log("slot.sellcfg", { slot: n, patch: patch, result: r });
     if (!r || typeof r !== "object") return false;
-    // a tick the game drops (matPrice > 0) must not close the form as "saved"
+    // a tick the game drops (a price line or per-material rules) is logged, but the rest saved
     if (patch.matAuto != null && r.matAuto != null && r.matAuto !== patch.matAuto) {
       warn("slot.sellcfg.matAuto", { slot: n, asked: patch.matAuto, kept: r.matAuto });
-      return false;
     }
     return true;
   } catch (e) { warn("slot.sellcfg.failed", { slot: n, error: String(e && e.message) }); return false; }
