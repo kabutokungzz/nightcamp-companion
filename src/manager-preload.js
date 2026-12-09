@@ -15,6 +15,7 @@ contextBridge.exposeInMainWorld("nc", {
   wake: (n) => ipcRenderer.invoke("nc:slot/wake", n),
   gfx: (n, mode) => ipcRenderer.invoke("nc:slot/gfx", n, mode),
   logout: (n) => ipcRenderer.invoke("nc:slot/logout", n),
+  autologin: (n) => ipcRenderer.invoke("nc:slot/autologin", n),
   autoset: (n) => ipcRenderer.invoke("nc:slot/autoset", n),
   auto: (n, on) => ipcRenderer.invoke("nc:slot/auto", n, on),
   safety: (n, on) => ipcRenderer.invoke("nc:slot/safety", n, on),
@@ -26,9 +27,12 @@ contextBridge.exposeInMainWorld("nc", {
   credsSet: (n, user, pass) => ipcRenderer.invoke("nc:creds/set", n, user, pass),
   credsClear: (n) => ipcRenderer.invoke("nc:creds/clear", n),
   stats: (key, days) => ipcRenderer.invoke("nc:stats", key, days),
+  statsHourly: (key, hours) => ipcRenderer.invoke("nc:stats/hourly", key, hours),
+  statsCsv: (key, days) => ipcRenderer.invoke("nc:stats/csv", key, days),
   statsList: () => ipcRenderer.invoke("nc:stats/list"),
   openLogs: () => ipcRenderer.invoke("nc:logs"),
   logging: (on) => ipcRenderer.invoke("nc:logging", on),
+  notify: (on) => ipcRenderer.invoke("nc:notify", on),
   quit: () => ipcRenderer.invoke("nc:quit"),
   onUpdate: (cb) => {
     const handler = (_e, s) => cb(s);

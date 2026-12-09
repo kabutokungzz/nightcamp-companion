@@ -62,7 +62,7 @@ body { display: grid; grid-template-rows: auto 1fr auto; height: 100%; min-heigh
 
 .slots {
   display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px;
-  padding: 18px 20px; align-content: start; align-items: start;
+  padding: 16px 20px 14px; align-content: start; align-items: start;
   min-height: 0; overflow-y: auto;
 }
 @media (max-width: 880px) { .slots { grid-template-columns: 1fr; } }
@@ -79,7 +79,7 @@ body { display: grid; grid-template-rows: auto 1fr auto; height: 100%; min-heigh
 
 .card > header {
   display: flex; align-items: center; gap: 8px;
-  padding: 12px 14px; border-bottom: 1px solid var(--line);
+  padding: 10px 14px; border-bottom: 1px solid var(--line);
 }
 .dot { width: 8px; height: 8px; border-radius: 50%; background: #55507a; flex: none; }
 .dot.good { background: var(--good); box-shadow: 0 0 8px rgba(74, 222, 128, .55); }
@@ -96,7 +96,7 @@ body { display: grid; grid-template-rows: auto 1fr auto; height: 100%; min-heigh
 .badge.bad { color: #fecaca; border-color: #6b2f2f; background: rgba(248, 113, 113, .1); }
 .spacer { flex: 1; }
 
-.card .body { padding: 14px; display: flex; flex-direction: column; gap: 10px; flex: 1; }
+.card .body { padding: 14px; display: flex; flex-direction: column; gap: 8px; flex: 1; }
 .card .empty { flex: 1; display: grid; place-items: center; text-align: center; gap: 8px; color: var(--dim); padding: 18px 0; }
 .card .empty p { margin: 0; font-size: 13px; }
 
@@ -107,7 +107,7 @@ body { display: grid; grid-template-rows: auto 1fr auto; height: 100%; min-heigh
 .kv b { color: var(--ink); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .kv .warn { color: #fde68a; }
 
-.bars { display: flex; flex-direction: column; gap: 7px; margin-top: 2px; }
+.bars { display: flex; flex-direction: column; gap: 6px; margin-top: 2px; }
 .bar { display: grid; grid-template-columns: 34px 1fr 112px; align-items: center; gap: 8px; font-size: 11px; color: var(--dim); }
 .bar .track { height: 6px; border-radius: 99px; background: rgba(255, 255, 255, .06); overflow: hidden; }
 .bar .fill { height: 100%; border-radius: 99px; transition: width .4s ease; }
@@ -117,6 +117,7 @@ body { display: grid; grid-template-rows: auto 1fr auto; height: 100%; min-heigh
 .bar .num { text-align: right; font-variant-numeric: tabular-nums; color: var(--ink); }
 
 .line-badge { font-size: 12px; color: #fde68a; min-height: 18px; }
+.line-badge:empty { display: none; }
 
 .chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .chip {
@@ -164,8 +165,9 @@ body { display: grid; grid-template-rows: auto 1fr auto; height: 100%; min-heigh
 }
 .toast.show { opacity: 1; }
 
-.stats-tabs { display: flex; gap: 6px; }
+.stats-tabs { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
 .stats-sum { display: grid; grid-template-columns: repeat(auto-fit, minmax(118px, 1fr)); gap: 8px; }
+.stats-sum.hourly { grid-template-columns: repeat(6, minmax(0, 1fr)); }
 .stat-card { background: rgba(255, 255, 255, .03); border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; }
 .stat-card b { display: block; font-size: 16px; font-variant-numeric: tabular-nums; }
 .stat-card b.good { color: #4ade80; }
@@ -233,7 +235,7 @@ body { display: grid; grid-template-rows: auto 1fr auto; height: 100%; min-heigh
 .ico.bad b { color: #fecaca; }
 
 .card > footer {
-  display: flex; gap: 8px; padding: 10px 12px; border-top: 1px solid var(--line);
+  display: flex; gap: 8px; padding: 8px 12px; border-top: 1px solid var(--line);
   background: rgba(15, 13, 26, .35);
 }
 .card > footer .btn { padding: 6px 10px; font-size: 12.5px; }

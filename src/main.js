@@ -9,9 +9,12 @@
 //    hero stays online (the game's keeprun.js already knows an Electron window)
 //  - "mobile" turns on the game's own mobile HUD (nightcamp.touch.v1), the same
 //    switch as ESC > ตั้งค่า > ปุ่มแบบมือถือ
+//  - Windows toasts on its own transitions (offline / death / low HP), per day and per hour
+//    stats with a CSV export, and a sign-in that fills the game's own form from the saved
+//    password (DPAPI) — never a hidden channel, never a bypass
 //  - every action and every state change goes to companion-<day>.log + .jsonl
 
-const { app, BrowserWindow, ipcMain, Menu, shell, screen, session, safeStorage } = require("electron");
+const { app, BrowserWindow, ipcMain, Menu, shell, screen, session, safeStorage, Notification } = require("electron");
 const { execFile } = require("node:child_process");
 const path = require("node:path");
 const fs = require("node:fs");
@@ -30,11 +33,16 @@ let saveTimer = null;
 let pollTimer = null;
 
 const slots = new Map(); // n -> slot
-const state = { slots: {}, manager: null };
+const state = { slots: {}, manager: null, notify: true };
 
 // ---------------------------------------------------------------- paths / log
 
 app.setName("Night Camp Monitor");
+// the toast's identity on Windows: the installer's appId, so the banner and the
+// action-centre entry belong to this app and not to electron.exe or "Electron"
+if (process.platform === "win32") {
+  try { app.setAppUserModelId("local.nightcamp.companion"); } catch { /* older Windows: the toast still shows */ }
+}
 // the owner's browser is Thai; the game follows the browser's language
 if (!process.env.NC_LANG) app.commandLine.appendSwitch("lang", "th-TH");
 const userData = app.getPath("userData");
@@ -90,6 +98,17 @@ function statsDay(rec, key) {
   const day = rec.days[key] || (rec.days[key] = { coinsGain: 0, coinsSpend: 0, xpGain: 0, xpLost: 0, deaths: 0, seconds: 0, levels: 0 });
   return day;
 }
+// v0.9.1: the same deltas also land in the day's own hour bucket. Nothing is created for an
+// hour until it has a number to keep, so an old stats.json stays as it is (days without hours).
+function statsHour(day, hour) {
+  if (!day.hours || typeof day.hours !== "object") day.hours = {};
+  const k = String(hour);
+  let v = day.hours[k];
+  if (!v || typeof v !== "object") {
+    v = day.hours[k] = { coinsGain: 0, coinsSpend: 0, xpGain: 0, xpLost: 0, deaths: 0, seconds: 0 };
+  }
+  return v;
+}
 function trackStats(s, st) {
   const h = st && st.hero;
   if (!h || st.kind !== "game") {
@@ -103,30 +122,39 @@ function trackStats(s, st) {
   const key = statsKey(st.account, h.name);
   let rec = stats[key];
   if (!rec) rec = stats[key] = { account: st.account || "", name: h.name || "", days: {} };
-  const day = statsDay(rec, localDay());
+  const when = new Date();
+  const day = statsDay(rec, localDay(when));
+  let hour = null;
+  const H = () => hour || (hour = statsHour(day, when.getHours()));
   const now = Date.now();
   const coins = Number(h.coinsNum);
   if (Number.isFinite(coins) && Number.isFinite(s.lastCoins)) {
     const d = coins - s.lastCoins;
-    if (d > 0) day.coinsGain += d;
-    else if (d < 0) day.coinsSpend += -d;
+    if (d > 0) { day.coinsGain += d; H().coinsGain += d; }
+    else if (d < 0) { day.coinsSpend += -d; H().coinsSpend += -d; }
   }
   s.lastCoins = Number.isFinite(coins) ? coins : s.lastCoins;
   if (typeof h.xpPct === "number") {
     if (Number.isFinite(s.lastXpPct) && s.lastLv === h.lv) {
       const d = h.xpPct - s.lastXpPct;
-      if (d > 0) day.xpGain += d;
-      else if (d < 0) day.xpLost += -d;
+      if (d > 0) { day.xpGain += d; H().xpGain += d; }
+      else if (d < 0) { day.xpLost += -d; H().xpLost += -d; }
     } else if (Number.isFinite(s.lastLv) && h.lv > s.lastLv) {
+      const up = Math.max(0, 100 - (s.lastXpPct || 0)) + h.xpPct;
       day.levels += h.lv - s.lastLv;
-      day.xpGain += Math.max(0, 100 - (s.lastXpPct || 0)) + h.xpPct;
+      day.xpGain += up;
+      H().xpGain += up;
     }
     s.lastXpPct = h.xpPct;
     s.lastLv = h.lv;
   }
-  if (h.dead && !s.lastDead) day.deaths += 1;
+  if (h.dead && !s.lastDead) { day.deaths += 1; H().deaths += 1; }
   s.lastDead = !!h.dead;
-  if (s.lastAt) day.seconds += Math.min(10, Math.max(0, (now - s.lastAt) / 1000));
+  if (s.lastAt) {
+    const sec = Math.min(10, Math.max(0, (now - s.lastAt) / 1000));
+    day.seconds += sec;
+    H().seconds += sec;
+  }
   s.lastAt = now;
   s.lastKind = st.kind;
   saveStatsSoon();
@@ -146,6 +174,71 @@ function statsSeries(key, days) {
   return { key: key, name: (rec && rec.name) || "", account: (rec && rec.account) || "", days: out };
 }
 
+// the last N local clock hours (1..48), oldest first. A quiet hour is a zero row, not a gap,
+// so the chart keeps its x labels; hours before this version have no bucket and read zero.
+function statsHourly(key, hours) {
+  const n = Math.max(1, Math.min(48, Number(hours) | 0 || 24));
+  const rec = stats[key] || null;
+  const now = new Date();
+  const base = new Date(now.getFullYear(), now.getMonth(), now.getDate(), now.getHours(), 0, 0, 0).getTime();
+  const out = [];
+  for (let i = n - 1; i >= 0; i--) {
+    const d = new Date(base - i * 3600000);
+    const date = localDay(d), hour = d.getHours();
+    const day = rec && rec.days && rec.days[date];
+    const v = (day && day.hours && day.hours[String(hour)]) || null;
+    out.push({
+      date: date,
+      hour: hour,
+      coinsGain: Math.round(Number(v && v.coinsGain) || 0),
+      coinsSpend: Math.round(Number(v && v.coinsSpend) || 0),
+      xpGain: Math.round((Number(v && v.xpGain) || 0) * 10) / 10,
+      xpLost: Math.round((Number(v && v.xpLost) || 0) * 10) / 10,
+      deaths: (Number(v && v.deaths) || 0) | 0,
+      seconds: Math.round(Number(v && v.seconds) || 0),
+    });
+  }
+  return out;
+}
+
+// CSV for Excel: UTF-8 BOM (Thai in the path/name survives), CRLF, the exact header the UI
+// documents. Every day in the window is a row (zeros for a day with no record).
+function csvSafe(s) {
+  return String(s || "").replace(/[^A-Za-z0-9_-]+/g, "");
+}
+function statsCsv(key, days) {
+  const n = Math.max(1, Math.min(3650, Number(days) | 0 || 7));
+  const rec = stats[key] || null;
+  const base = csvSafe(rec && rec.name) || csvSafe(String(key || "").replace(/\|/g, "-")) || "stats";
+  const dir = path.join(userData, "exports");
+  const file = path.join(dir, base + "-" + n + "d.csv");
+  const lines = ["date,coinsGain,coinsSpend,xpGain,xpLost,deaths,seconds,levels"];
+  const today = new Date();
+  for (let i = n - 1; i >= 0; i--) {
+    const d = new Date(today.getFullYear(), today.getMonth(), today.getDate() - i);
+    const v = (rec && rec.days && rec.days[localDay(d)]) || null;
+    lines.push([
+      localDay(d),
+      Math.round(Number(v && v.coinsGain) || 0),
+      Math.round(Number(v && v.coinsSpend) || 0),
+      Math.round((Number(v && v.xpGain) || 0) * 10) / 10,
+      Math.round((Number(v && v.xpLost) || 0) * 10) / 10,
+      (Number(v && v.deaths) || 0) | 0,
+      Math.round(Number(v && v.seconds) || 0),
+      (Number(v && v.levels) || 0) | 0,
+    ].join(","));
+  }
+  try {
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(file, "\uFEFF" + lines.join("\r\n") + "\r\n", "utf8");
+  } catch (e) {
+    warn("stats.csv.failed", { days: n, error: String(e && e.message).slice(0, 160) });
+    return { ok: false, why: "write", path: "" };
+  }
+  log("stats.csv", { days: n, rows: lines.length - 1 }); // no key: it holds the account
+  return { ok: true, path: file };
+}
+
 const DAY = () => new Date().toISOString().slice(0, 10);
 const stamp = () => new Date().toISOString();
 
@@ -162,6 +255,80 @@ function writeLog(level, ev, data) {
 const log = (ev, data) => writeLog("info", ev, data);
 const warn = (ev, data) => writeLog("warn", ev, data);
 const logErr = (ev, data) => writeLog("error", ev, data);
+
+// ---------------------------------------------------------------- toasts (Windows)
+// One Windows notification per event, at most one of a kind per slot a minute. The body holds
+// only what the card already shows (hero, map, HP); nothing secret ever goes in there.
+const NOTIFY_GAP_MS = 60000;
+const liveNotes = new Set(); // a toast that is still on screen must not be collected
+
+function notifySlot(s, kind, title, body) {
+  try {
+    if (!state.notify) return false;             // the owner's switch
+    if (!s || !s.win || s.win.isDestroyed()) return false;
+    if (s.parked) return false;                  // หลับ: the owner asked for quiet on that screen
+    if (!Notification.isSupported()) {
+      warn("notify.unsupported", { slot: s.n, kind });
+      return false;
+    }
+    const now = Date.now();
+    s.notifAt = s.notifAt || {};
+    const last = Number(s.notifAt[kind]) || 0;
+    if (now - last < NOTIFY_GAP_MS) {
+      log("notify.rate", { slot: s.n, kind, waited: Math.round((now - last) / 1000) });
+      return false;
+    }
+    s.notifAt[kind] = now;
+    const note = new Notification({
+      title: String(title || "Night Camp").slice(0, 120),
+      body: String(body || "").slice(0, 240),
+      silent: false,
+    });
+    liveNotes.add(note);
+    note.on("close", () => liveNotes.delete(note));
+    note.on("click", () => { liveNotes.delete(note); try { focusSlot(s.n); } catch { /* the card still opens it */ } });
+    note.on("failed", (_e, err) => {
+      liveNotes.delete(note);
+      warn("notify.failed", { slot: s.n, kind, error: String(err || "").slice(0, 120) });
+    });
+    note.show();
+    try { shell.beep(); } catch { /* no beep: the toast's own sound stays */ }
+    log("notify.sent", { slot: s.n, kind });
+    return true;
+  } catch (e) {
+    warn("notify.failed", { slot: s.n, kind, error: String(e && e.message).slice(0, 120) });
+    return false;
+  }
+}
+
+// the transitions the card already knows: online -> offline, alive -> dead, HP crossing 40 down
+// (re-armed at 50). The flags move even with the switch off, so turning it back on never fires
+// a toast for something that happened while it was quiet.
+function maybeNotify(s, prev, next) {
+  const p = prev || {}, n = next || {};
+  const h = n.hero;
+  if (!h || n.kind !== "game") return;
+  if (s.notifyHero !== h.name) { s.notifyHero = h.name; s.notifyHpLow = false; }
+  if (p.kind !== "game") return;
+  const who = h.name || ("ช่อง " + s.n); // never the account (it can be an e-mail) in a toast
+  const sameHero = !p.hero || (p.hero.name || "") === (h.name || "");
+  if (p.online === true && n.online === false) {
+    notifySlot(s, "disconnect", "ช่อง " + s.n + " หลุดการเชื่อมต่อ", who + (n.map ? " · " + n.map : "") + " — กลับเข้าสู่เกมอีกครั้ง");
+  }
+  if (sameHero && p.hero && !p.hero.dead && h.dead) {
+    notifySlot(s, "death", who + " ตาย", "ช่อง " + s.n + (n.map ? " · " + n.map : "") + " — เปิดการ์ดช่อง " + s.n);
+  }
+  const pct = Number(h.hpPct);
+  if (sameHero && Number.isFinite(pct) && !h.dead) {
+    if (pct >= 50) s.notifyHpLow = false; // re-arm
+    const was = p.hero ? Number(p.hero.hpPct) : NaN;
+    if (!s.notifyHpLow && Number.isFinite(was) && was > 40 && pct <= 40) {
+      s.notifyHpLow = true;
+      const hp = Math.round(Number(h.hp) || 0), max = Math.round(Number(h.maxHp) || 0);
+      notifySlot(s, "hp", "HP ต่ำ " + Math.round(pct) + "%", who + (max ? " · " + hp + "/" + max : "") + " · ช่อง " + s.n);
+    }
+  }
+}
 
 // every call into a page has a deadline: a hung renderer must not hold an action forever
 function withTimeout(p, ms) {
@@ -183,10 +350,12 @@ function loadState() {
       if (raw.slots && typeof raw.slots === "object") state.slots = raw.slots;
       if (raw.manager && typeof raw.manager === "object") state.manager = raw.manager;
       if (typeof raw.logging === "boolean") state.logging = raw.logging;
+      if (typeof raw.notify === "boolean") state.notify = raw.notify;
     }
   } catch { /* first run */ }
   // a machine that already had this app keeps logging; a fresh install (another person's PC) starts quiet
   if (typeof state.logging !== "boolean") state.logging = had;
+  if (typeof state.notify !== "boolean") state.notify = true; // toasts are on until the owner turns them off
   for (let n = 1; n <= MAX_SLOTS; n++) slotState(n);
 }
 
@@ -482,6 +651,7 @@ function setStatus(s, next) {
       if (red === 0 && pred > 0) log("slot.potion.empty", { ...who, color: "red" });
     }
   } catch { /* a log line must never stop the probe */ }
+  try { maybeNotify(s, prev, next); } catch { /* a toast must never stop the probe */ }
   if (changed) {
     if (next.kind === "game" && next.hero) {
       log("slot.status", { slot: s.n, kind: next.kind, account: next.account, hero: next.hero.name, heroLv: next.hero.lv, map: next.map, online: next.online, psave: !!next.psave, gfx: next.gfx || "", auto: next.hero.autoSet || null });
@@ -934,6 +1104,124 @@ async function logoutSlot(n) {
   }
 }
 
+// ---------------------------------------------------------------- auto-login (the game's own form)
+// The password is decrypted in this process (DPAPI) for one fill and never logged. The flow is
+// the lobby's own (work/nc/cas a3d02b3807d2.js): .cs-login — or .cs-mail-login in a testers'
+// key door — opens .cs-loginbox > form.cs-form, .cs-user/.cs-pass are the fields and .cs-ok
+// submits through the page's onsubmit (submit() -> O.loginUsername). Nothing is bypassed: a bot
+// check is reported, a legal tick is never made on the player's behalf, the key door is not fed.
+const AUTOLOGIN_CHECK_JS = `(() => {
+  const q = (s) => document.querySelector(s);
+  const shown = (el) => !!el && el.getClientRects().length > 0;
+  const box = q(".cs-loginbox");
+  const err = q(".cs-loginbox .cs-form .cs-err");
+  return {
+    form: shown(box),
+    err: shown(err) ? String(err.textContent || "").trim().length : 0,
+    captcha: shown(q(".ncc-root"))
+  };
+})()`;
+
+function autoLoginScript(user, pass) {
+  const U = JSON.stringify(String(user || ""));
+  const P = JSON.stringify(String(pass || ""));
+  return `(() => {
+    const q = (s) => document.querySelector(s);
+    const shown = (el) => !!el && el.getClientRects().length > 0;
+    const txt = (el) => el ? String(el.textContent || "").replace(/\\s+/g, " ").trim() : "";
+    const root = q(".cs-root");
+    const game = window.NC && window.NC.game;
+    // in the world the char-select root is gone and the game has a player; the intro overlay
+    // can still be "shown" there (it keeps class out), so it is not part of this test
+    const inGame = !shown(root) && !!(game && game.player);
+    const acct = q(".cs-acct"), name = q(".cs-acct .cs-acct-name");
+    const acctText = acct && !acct.hidden && shown(acct) ? txt(name) : "";
+    const signedOut = /ยังไม่ได้เข้าสู่ระบบ|Not signed in/.test(acctText);
+    const loginBtn = q(".cs-login");
+    const keyDoor = shown(q(".cs-keybox")) || !!(root && root.classList.contains("keyed"));
+    if (inGame || (!!acctText && !signedOut && !shown(loginBtn) && !keyDoor)) return { ok: false, why: "already" };
+    // a real bot challenge only; the reCAPTCHA badge is on every page once the game loads its
+    // script, so it is not a reason to refuse. Never touched either way.
+    const captcha = !!q('iframe[src*="recaptcha/api2/bframe"]') ||
+      !!q('iframe[src*="hcaptcha"][title*="challenge"]') ||
+      !!q('iframe[src*="challenges.cloudflare.com"][title*="challenge"]') ||
+      shown(q(".ncc-root"));
+    if (captcha) return { ok: false, why: "captcha" };
+    let box = q(".cs-loginbox");
+    let form = box && box.querySelector(".cs-form");
+    const loginMode = () => !!(form && shown(box) && shown(form.querySelector(".cs-user")) && shown(form.querySelector(".cs-pass")) &&
+      !shown(form.querySelector(".cs-invite")) && !shown(form.querySelector(".cs-code")));
+    if (!loginMode()) {
+      if (form && shown(box)) { const x = form.querySelector(".cs-cancel"); if (x) x.click(); }
+      const mail = q(".cs-key-mail .cs-mail-login");
+      const opener = shown(mail) ? mail : (shown(loginBtn) ? loginBtn : null);
+      if (!opener) return { ok: false, why: keyDoor ? "keydoor" : "noform" };
+      opener.click();
+      box = q(".cs-loginbox");
+      form = box && box.querySelector(".cs-form");
+    }
+    if (!form || !shown(box)) return { ok: false, why: "noform" };
+    const userEl = form.querySelector(".cs-user"), passEl = form.querySelector(".cs-pass");
+    if (!shown(userEl) || !shown(passEl)) return { ok: false, why: "noform" };
+    const termsRow = form.querySelector(".cs-terms-row"), termsOk = form.querySelector(".cs-terms-ok");
+    if (shown(termsRow) && !(termsOk && termsOk.checked)) return { ok: false, why: "terms" };
+    const setVal = (el, v) => {
+      const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
+      set.call(el, v);
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+      el.dispatchEvent(new Event("change", { bubbles: true }));
+    };
+    setVal(userEl, ${U});
+    setVal(passEl, ${P});
+    const go = form.querySelector(".cs-ok");
+    if (go) {
+      if (go.disabled) return { ok: false, why: "busy" }; // the game's own once() is still running
+      go.click();
+    } else if (typeof form.requestSubmit === "function") form.requestSubmit();
+    else form.dispatchEvent(new Event("submit", { cancelable: true, bubbles: true }));
+    return { ok: true, submitted: true };
+  })()`;
+}
+
+async function autoLogin(n) {
+  const result = (ok, why) => ({ ok: !!ok, why: ok ? "" : String(why || ""), state: snapshot() });
+  const s = slots.get(n);
+  if (s && s.autologinBusy) return result(false, "busy");
+  if (!s || !s.win || s.win.isDestroyed()) { log("slot.autologin", { slot: n, ok: false, why: "closed" }); return result(false, "closed"); }
+  const c = credsCache[n];
+  if (!c || !c.user || !c.pass) { log("slot.autologin", { slot: n, ok: false, why: "nocreds" }); return result(false, "nocreds"); }
+  let pass = "";
+  try {
+    if (!safeStorage.isEncryptionAvailable()) throw new Error("no-dpapi");
+    pass = safeStorage.decryptString(Buffer.from(String(c.pass), "base64"));
+  } catch { log("slot.autologin", { slot: n, ok: false, why: "nocreds" }); return result(false, "nocreds"); }
+  if (!pass) { log("slot.autologin", { slot: n, ok: false, why: "nocreds" }); return result(false, "nocreds"); }
+  s.autologinBusy = true;
+  let ok = false, why = "";
+  try {
+    let r = null;
+    try {
+      r = await withTimeout(s.win.webContents.executeJavaScript(autoLoginScript(c.user, pass), false), 8000);
+    } catch { r = null; }
+    if (!r || typeof r !== "object") why = "page";
+    else if (!r.ok) why = String(r.why || "").replace(/[^a-z]/g, "").slice(0, 16) || "page"; // page text never reaches the log
+    else if (r.submitted) {
+      // the game's submit is async (O.loginUsername); give it the same ~1.5 s the contract asks
+      await new Promise((res) => setTimeout(res, 1500));
+      const chk = await withTimeout(s.win.webContents.executeJavaScript(AUTOLOGIN_CHECK_JS, false), 4000).catch(() => null);
+      if (chk && chk.captcha) why = "captcha"; // the game's own bot check opened after the press
+      else if (chk && chk.form && chk.err) why = "refused";
+      else ok = true;
+    } else ok = true;
+  } finally {
+    s.autologinBusy = false;
+    s.nextAt = 0; // the next poll reads the new screen at once
+    log("slot.autologin", { slot: n, ok: ok, why: ok ? "" : why }); // slot + result only, never the password
+    broadcast();
+  }
+  return result(ok, why);
+}
+
 // "ตั้งค่า AUTO": opens the game's own AUTO settings window (repair at the blacksmith,
 // selling round, potion refill) so every option is the game's, not a copy of it.
 async function openAutoSet(n) {
@@ -1328,7 +1616,7 @@ function snapshot() {
     });
   }
   if (process.env.NC_FIXTURE === "1") fixture(list);
-  return { app: { version: app.getVersion(), maxSlots: MAX_SLOTS, gameUrl: GAME_URL, logDir, memMB: totalMem, logging: !!state.logging }, slots: list };
+  return { app: { version: app.getVersion(), maxSlots: MAX_SLOTS, gameUrl: GAME_URL, logDir, memMB: totalMem, logging: !!state.logging, notify: state.notify !== false }, slots: list };
 }
 
 // A demo card for UI work without a login (NC_FIXTURE=1). Never runs in the shipped path.
@@ -1407,7 +1695,7 @@ function broadcast() {
 function createManager() {
   const b = state.manager || {};
   managerWin = new BrowserWindow({
-    ...fitBounds(b.x, b.y, Number(b.w) || 1020, Number(b.h) || 720),
+    ...fitBounds(b.x, b.y, Number(b.w) || 1120, Number(b.h) || 800),
     minWidth: 860, minHeight: 560,
     title: "Night Camp Monitor",
     backgroundColor: "#121020",
@@ -1497,6 +1785,7 @@ if (!gotLock) {
     ipcMain.handle("nc:slot/wake", (_e, n) => { if (validSlot(n)) wakeSlot(n); return snapshot(); });
     ipcMain.handle("nc:slot/gfx", async (_e, n, mode) => { if (validSlot(n)) await setGfx(n, String(mode || "")); return snapshot(); });
     ipcMain.handle("nc:slot/logout", async (_e, n) => { if (validSlot(n)) await logoutSlot(n); return snapshot(); });
+    ipcMain.handle("nc:slot/autologin", async (_e, n) => (validSlot(n) ? await autoLogin(n) : { ok: false, why: "slot", state: snapshot() }));
     ipcMain.handle("nc:slot/autoset", async (_e, n) => { if (validSlot(n)) await openAutoSet(n); return snapshot(); });
     ipcMain.handle("nc:slot/auto", async (_e, n, on) => { if (validSlot(n)) await setAuto(n, !!on); return snapshot(); });
     ipcMain.handle("nc:slot/safety", (_e, n, on) => { if (validSlot(n)) setSafety(n, !!on); return snapshot(); });
@@ -1548,6 +1837,8 @@ if (!gotLock) {
       return { ok: true, state: snapshot() };
     });
     ipcMain.handle("nc:stats", (_e, key, days) => statsSeries(String(key || ""), days));
+    ipcMain.handle("nc:stats/hourly", (_e, key, hours) => statsHourly(String(key || ""), hours));
+    ipcMain.handle("nc:stats/csv", (_e, key, days) => statsCsv(String(key || ""), days));
     ipcMain.handle("nc:stats/list", () => Object.keys(stats).map((k) => ({
       key: k,
       name: (stats[k] && stats[k].name) || "",
@@ -1556,6 +1847,13 @@ if (!gotLock) {
     })));
     ipcMain.handle("nc:logs", () => { try { fs.mkdirSync(logDir, { recursive: true }); } catch { /* ignore */ } shell.openPath(logDir); return true; });
     ipcMain.handle("nc:logging", (_e, on) => { setLogging(!!on); return snapshot(); });
+    ipcMain.handle("nc:notify", (_e, on) => {
+      state.notify = !!on;
+      saveState();
+      log("notify.set", { on: state.notify });
+      broadcast();
+      return snapshot();
+    });
     ipcMain.handle("nc:quit", () => { quitting = true; app.quit(); return true; });
 
     createManager();

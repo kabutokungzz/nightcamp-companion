@@ -42,6 +42,13 @@ function fmtMB(mb) {
   return v >= 1024 ? (v / 1024).toFixed(1) + " GB" : Math.round(v) + " MB";
 }
 
+// main may send app.notify as a boolean or as a small object; both read the same
+function notifyOn(app) {
+  const v = app && app.notify;
+  if (v && typeof v === "object") return !!v.on;
+  return !!v;
+}
+
 function segHTML(mode) {
   const items = [["auto", "อัตโนมัติ"], ["high", "สูง"], ["mid", "กลาง"], ["low", "ต่ำ"]];
   return items.map(([v, t]) => `<button class="segbtn${mode === v ? " on" : ""}" data-act="gfx" data-mode="${v}">${t}</button>`).join("");
@@ -251,6 +258,9 @@ function closeCreds() {
 
 let statsDays = 7;
 let statsKey = "";
+let statsMode = "days"; // "days" | "hourly"
+let statsSeq = 0;
+const STATS_HOURS = 24;
 
 function statCard(label, value, tone) {
   return `<div class="stat-card"><b class="${tone || ""}">${esc(String(value))}</b><span>${esc(label)}</span></div>`;
@@ -283,16 +293,79 @@ function chartSVG(days) {
     ${grid}${bars}${dots}${labels}</svg>`;
 }
 
-async function renderStats() {
-  const sum = $("#stats-sum"), chart = $("#stats-chart"), note = $("#stats-note");
-  if (!statsKey) {
-    sum.innerHTML = "";
-    chart.innerHTML = "";
-    note.textContent = "ยังไม่มีข้อมูล — เปิดช่องเล่นสักพักก่อน";
-    return;
+function hourPad(h) {
+  return String(Math.max(0, Math.min(23, Number(h) || 0))).padStart(2, "0") + ":00";
+}
+
+// nc:stats/hourly returns sparse rows; lay them on the last `hours` clock slots
+// so a quiet hour is a gap in the chart, not a missing x label.
+function hourSlots(rows, hours) {
+  const list = (Array.isArray(rows) ? rows : (rows && rows.hours) || [])
+    .filter((r) => r && r.date && Number.isFinite(Number(r.hour)))
+    .map((r) => ({
+      date: String(r.date),
+      hour: Number(r.hour),
+      coinsGain: Number(r.coinsGain) || 0,
+      coinsSpend: Number(r.coinsSpend) || 0,
+      xpGain: Number(r.xpGain) || 0,
+      xpLost: Number(r.xpLost) || 0,
+      deaths: Number(r.deaths) || 0,
+      seconds: Number(r.seconds) || 0,
+    }))
+    .sort((a, b) => (a.date === b.date ? a.hour - b.hour : a.date < b.date ? -1 : 1));
+  if (!list.length) return [];
+  if (list.length > hours) return list.slice(list.length - hours);
+  const byKey = new Map(list.map((r) => [`${r.date}#${r.hour}`, r]));
+  const last = list[list.length - 1];
+  const base = new Date(`${last.date}T00:00:00`);
+  if (!Number.isFinite(base.getTime())) return list;
+  base.setHours(last.hour, 0, 0, 0);
+  const out = [];
+  for (let i = hours - 1; i >= 0; i--) {
+    const t = new Date(base.getTime() - i * 3600000);
+    const date = `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, "0")}-${String(t.getDate()).padStart(2, "0")}`;
+    const hour = t.getHours();
+    out.push(byKey.get(`${date}#${hour}`) || {
+      date, hour, coinsGain: 0, coinsSpend: 0, xpGain: 0, xpLost: 0, deaths: 0, seconds: 0, empty: true,
+    });
   }
+  return out;
+}
+
+function hourlySVG(slots) {
+  if (!slots.length) return `<p class="hint">ยังไม่มีข้อมูล</p>`;
+  const W = 620, H = 176, P = 26, T = 20, B = 30;
+  const maxCoins = Math.max(1, ...slots.map((d) => d.coinsGain));
+  const n = slots.length;
+  const step = (W - P * 2) / n;
+  const plot = H - T - B;
+  const bars = slots.map((d, i) => {
+    const h = (d.coinsGain / maxCoins) * plot;
+    const x = P + i * step + step * 0.18;
+    const w = Math.max(1.5, step * 0.64);
+    const tip = `${hourPad(d.hour)} · เงิน ${fmt(d.coinsGain)} · ตาย ${d.deaths} · ${Math.round(d.seconds / 60)} นาที`;
+    return `<g><title>${esc(tip)}</title>` +
+      `<rect x="${x.toFixed(1)}" y="${(H - B - h).toFixed(1)}" width="${w.toFixed(1)}" height="${Math.max(0, h).toFixed(1)}" rx="2" fill="url(#hg)"></rect>` +
+      (d.deaths ? `<circle cx="${(x + w / 2).toFixed(1)}" cy="${(H - B - 5).toFixed(1)}" r="2.6" fill="#f87171"></circle>` : "") +
+      `</g>`;
+  }).join("");
+  const grid = [0.25, 0.5, 0.75, 1].map((f) => `<line x1="${P}" x2="${W - P}" y1="${(H - B - plot * f).toFixed(1)}" y2="${(H - B - plot * f).toFixed(1)}" stroke="#2e2a4d" stroke-dasharray="3 4"></line>`).join("");
+  const labels = slots.map((d, i) => (i % 3 === 0 || i === n - 1)
+    ? `<text x="${(P + i * step + step / 2).toFixed(1)}" y="${H - 8}" text-anchor="middle" fill="#9b95b8" font-size="9">${hourPad(d.hour)}</text>`
+    : "").join("");
+  return `<svg viewBox="0 0 ${W} ${H}" role="img">
+    <defs><linearGradient id="hg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fbbf24" stop-opacity=".95"/><stop offset="1" stop-color="#b45309" stop-opacity=".55"/></linearGradient></defs>
+    <text x="${P}" y="14" fill="#9b95b8" font-size="10">เงินที่ฟาร์มได้ต่อชั่วโมง · สูงสุด ${esc(fmt(maxCoins))}</text>
+    <text x="${W - P}" y="14" text-anchor="end" fill="#9b95b8" font-size="10">24 ชั่วโมงล่าสุด · ตาย (จุดแดง)</text>
+    ${grid}${bars}${labels}</svg>`;
+}
+
+async function renderStatsDays(seq) {
+  const sum = $("#stats-sum"), chart = $("#stats-chart"), note = $("#stats-note");
   const data = await window.nc.stats(statsKey, statsDays);
+  if (seq !== statsSeq) return;
   const days = (data && data.days) || [];
+  sum.classList.remove("hourly");
   const t = days.reduce((a, d) => ({
     coins: a.coins + d.coinsGain, spend: a.spend + d.coinsSpend, deaths: a.deaths + d.deaths,
     xp: a.xp + d.xpGain, xpLost: a.xpLost + d.xpLost, sec: a.sec + d.seconds, lv: a.lv + d.levels
@@ -308,6 +381,43 @@ async function renderStats() {
   ].join("");
   chart.innerHTML = chartSVG(days);
   note.textContent = data && data.name ? `${data.name} · ${data.account}` : "";
+}
+
+async function renderStatsHours(seq) {
+  const sum = $("#stats-sum"), chart = $("#stats-chart"), note = $("#stats-note");
+  const rows = await window.nc.statsHourly(statsKey, STATS_HOURS);
+  if (seq !== statsSeq) return;
+  const slots = hourSlots(rows, STATS_HOURS);
+  sum.classList.add("hourly");
+  const t = slots.reduce((a, d) => ({
+    coins: a.coins + d.coinsGain, spend: a.spend + d.coinsSpend, deaths: a.deaths + d.deaths,
+    xp: a.xp + d.xpGain, xpLost: a.xpLost + d.xpLost, sec: a.sec + d.seconds,
+  }), { coins: 0, spend: 0, deaths: 0, xp: 0, xpLost: 0, sec: 0 });
+  sum.innerHTML = [
+    statCard("เงินที่ฟาร์มได้", fmt(t.coins), "good"),
+    statCard("ใช้จ่าย", fmt(t.spend), ""),
+    statCard("ตาย", t.deaths, t.deaths ? "bad" : ""),
+    statCard("EXP ที่ได้", t.xp.toFixed(1) + "%", "good"),
+    statCard("EXP ที่เสีย", t.xpLost.toFixed(1) + "%", t.xpLost ? "bad" : ""),
+    statCard("เวลาฟาร์ม", (t.sec / 3600).toFixed(1) + " ชม.", ""),
+  ].join("");
+  chart.innerHTML = slots.length ? hourlySVG(slots) : `<p class="hint">ยังไม่มีข้อมูลใน 24 ชั่วโมงล่าสุด — เปิดช่องเล่นสักพักก่อน</p>`;
+  const sel = $("#stats-hero");
+  const who = sel && sel.selectedOptions && sel.selectedOptions[0] ? sel.selectedOptions[0].textContent : "";
+  note.textContent = who ? `รายชั่วโมง · ${who}` : "รายชั่วโมง · 24 ชั่วโมงล่าสุด";
+}
+
+async function renderStats() {
+  const sum = $("#stats-sum"), chart = $("#stats-chart"), note = $("#stats-note");
+  const seq = ++statsSeq;
+  if (!statsKey) {
+    sum.innerHTML = "";
+    chart.innerHTML = "";
+    note.textContent = "ยังไม่มีข้อมูล — เปิดช่องเล่นสักพักก่อน";
+    return;
+  }
+  if (statsMode === "hourly") return renderStatsHours(seq);
+  return renderStatsDays(seq);
 }
 
 async function openStats() {
@@ -390,7 +500,7 @@ function bottlesHTML(h) {
 
 function buffsHTML(h) {
   const list = h.buffs || [];
-  if (!list.length) return `<div class="hud-row"><span class="hud-label">บัฟ</span><span class="none">ไม่มี</span></div>`;
+  if (!list.length) return "";
   const cells = list.map((b) => `<span class="ico buff${b.bad ? " bad" : ""}" title="${esc(b.title || b.k)}">` +
     (b.icon ? `<img src="${esc(b.icon)}" alt="" loading="lazy">` : "") + `<b>${esc(b.t)}</b></span>`).join("");
   return `<div class="hud-row"><span class="hud-label">บัฟ</span><div class="icons">${cells}</div></div>`;
@@ -455,6 +565,7 @@ function bodyHTML(slot) {
   if (kind === "login") {
     return `<div class="empty"><p>ยังไม่ล็อกอิน</p>
       <button class="btn primary" data-act="focus">ไปที่จอเพื่อล็อกอิน</button>
+      <button class="btn" data-act="autologin" title="ใช้บัญชีที่จำไว้กรอกฟอร์มให้ (ถ้าเกมมี captcha ต้องกดเอง)">ล็อกอินอัตโนมัติ</button>
       <p>${esc(st.account || "")}</p>
       <p class="hint">บัญชีที่จำ: ${esc(slot.savedUser || "—")}</p>
       <button class="btn tiny ghost" data-act="creds">บัญชีที่จำไว้</button></div>`;
@@ -578,6 +689,13 @@ function render() {
     lg.textContent = `log: ${S.app.logging ? "เปิด" : "ปิด"}`;
     lg.classList.toggle("on", !!S.app.logging);
   }
+  const nb = $("#notify");
+  if (nb) {
+    const on = notifyOn(S.app);
+    nb.textContent = `แจ้งเตือน: ${on ? "เปิด" : "ปิด"}`;
+    nb.classList.toggle("on", on);
+    nb.setAttribute("aria-pressed", on ? "true" : "false");
+  }
   $("#meta").textContent = `v${S.app.version} · ${S.app.maxSlots} จอ · RAM ${fmtMB(S.app.memMB)} · ${S.app.gameUrl}`;
 }
 
@@ -654,6 +772,24 @@ document.addEventListener("click", async (e) => {
     const m = btn.dataset.mode;
     apply(nc.autocfg(n, m === "farm" ? { mode: "farm" } : { mode: "support", supFight: m === "sf" }));
   }
+  else if (act === "autologin") {
+    btn.disabled = true;
+    try {
+      const r = await nc.autologin(n);
+      const why = r && r.why;
+      if (r && r.ok) toast("ส่งฟอร์มเข้าสู่ระบบแล้ว");
+      else if (why === "captcha") toast("เกมมี captcha — ต้องล็อกอินเอง");
+      else if (why === "nocreds") toast("ยังไม่จำบัญชีนี้");
+      else if (why === "already") toast("ล็อกอินอยู่แล้ว");
+      else toast("ล็อกอินอัตโนมัติไม่สำเร็จ");
+      const state = snapState(r);
+      if (state) { S = state; render(); }
+    } catch (e) {
+      toast("ล็อกอินอัตโนมัติไม่สำเร็จ");
+    } finally {
+      btn.disabled = false;
+    }
+  }
   else if (act === "logout") { if (confirm("ลืมบัญชีของช่องนี้? ต้องล็อกอินใหม่เพื่อเปลี่ยนบัญชี")) apply(nc.logout(n)); }
   else if (act === "reload") apply(nc.reload(n));
   else if (act === "close") apply(nc.close(n));
@@ -686,6 +822,10 @@ $("#logs").addEventListener("click", () => window.nc.openLogs());
 
 $("#logging").addEventListener("click", () => {
   if (S) window.nc.logging(!S.app.logging);
+});
+
+$("#notify").addEventListener("click", () => {
+  if (S) apply(window.nc.notify(!notifyOn(S.app)));
 });
 
 $("#sell-close").addEventListener("click", closeSell);
@@ -757,11 +897,33 @@ $("#stats").addEventListener("click", openStats);
 $("#stats-close").addEventListener("click", closeStats);
 $("#stats-cancel").addEventListener("click", closeStats);
 $("#stats-tabs").addEventListener("click", (e) => {
+  const h = e.target.closest("[data-mode]");
+  if (h) {
+    statsMode = "hourly";
+    for (const x of document.querySelectorAll("#stats-tabs .segbtn")) x.classList.toggle("on", x === h);
+    renderStats();
+    return;
+  }
   const b = e.target.closest("[data-days]");
   if (!b) return;
+  statsMode = "days";
   statsDays = Number(b.dataset.days) || 7;
-  for (const x of document.querySelectorAll("#stats-tabs [data-days]")) x.classList.toggle("on", x === b);
+  for (const x of document.querySelectorAll("#stats-tabs .segbtn")) x.classList.toggle("on", x === b);
   renderStats();
+});
+$("#stats-csv").addEventListener("click", async () => {
+  if (!statsKey) { toast("ยังไม่มีข้อมูลให้ดาวน์โหลด"); return; }
+  const btn = $("#stats-csv");
+  btn.disabled = true;
+  try {
+    const r = await window.nc.statsCsv(statsKey, statsDays);
+    if (r && r.ok && r.path) toast("บันทึก CSV แล้ว: " + r.path);
+    else toast("ดาวน์โหลด CSV ไม่สำเร็จ" + (r && r.why ? " (" + r.why + ")" : ""));
+  } catch (e) {
+    toast("ดาวน์โหลด CSV ไม่สำเร็จ");
+  } finally {
+    btn.disabled = false;
+  }
 });
 $("#stats-hero").addEventListener("change", () => {
   statsKey = $("#stats-hero").value || "";
