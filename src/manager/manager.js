@@ -2,6 +2,16 @@
 
 const $ = (sel, root = document) => root.querySelector(sel);
 
+let toastTimer = 0;
+function toast(message) {
+  const el = $("#toast");
+  if (!el) return;
+  el.textContent = String(message || "");
+  el.classList.add("show");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove("show"), 2800);
+}
+
 let S = null;
 const KIND = {
   closed: { t: "ปิดอยู่", c: "" },
@@ -375,7 +385,7 @@ function bodyHTML(slot) {
       <div class="kv"><span>แผนที่</span><b>${esc(st.map || "—")}</b></div>
       <div class="rowline"><span class="hud-label">ภาพ</span><div class="seg">${segHTML(st.gfx)}</div><span class="spacer"></span><button class="btn tiny ghost" data-act="creds" title="จำ/ดูบัญชีของช่องนี้">บัญชี…</button><button class="btn tiny ghost" data-act="logout" title="ออกจากระบบของช่องนี้ เพื่อสลับบัญชี">ลืมบัญชี</button></div>
       <div class="rowline"><span class="hud-label">AUTO</span><span class="note">${esc(autoSummary(hero.autoSet))}</span><span class="spacer"></span><button class="btn tiny ${hero.auto ? "on" : ""}" data-act="auto" data-on="${hero.auto ? 1 : 0}" title="เปิด/ปิดออโต้ฟาร์ม (เหมือนกด Z)">AUTO: ${hero.auto ? "เปิด" : "ปิด"}</button><button class="btn tiny ${slot.safety ? "on" : ""}" data-act="safety" data-on="${slot.safety ? 1 : 0}" title="HP ≤40% หรือ SP ≤20% ให้ดื่มยาให้เอง (ตัวซัพเดินตามแล้วไม่ดื่มยา)">ยา: ${slot.safety ? "เปิด" : "ปิด"}</button><button class="btn tiny ghost" data-act="autocfg" title="ตั้งค่า AUTO ทั้งชุดจากหน้านี้ (ฟาร์ม/ยา/หยุด/ซัพ)">AUTO…</button><button class="btn tiny ghost" data-act="sell" title="ตั้งค่าขายของ/ซื้อยา/ซ่อม จากหน้านี้">ขาย/ซื้อ</button><button class="btn tiny ghost" data-act="autoset" title="เปิดหน้าตั้งค่า AUTO ของเกม: ซ่อมที่เมือง ขายของ เติมยา">ในเกม</button></div>
-      ${hero.autoSet ? `<div class="rowline"><span class="hud-label">โหมด</span>${autoModeHTML(hero.autoSet)}<span class="spacer"></span>${followHTML(hero.autoSet)}<button class="btn tiny ghost" data-act="safesup" title="ตั้งซัพให้ปลอดภัย: มีแพ็ก = วาร์ปตามเพื่อน · ไม่มีแพ็ก = ไม่เดินข้ามแมพ + เปิดยาฉุกเฉิน">ซัพปลอดภัย</button></div>` : ""}
+      ${hero.autoSet ? `<div class="rowline"><span class="hud-label">โหมด</span>${autoModeHTML(hero.autoSet)}<span class="spacer"></span>${followHTML(hero.autoSet)}<button class="btn tiny ghost safe" data-act="safesup" title="ตั้งซัพให้ปลอดภัย: มีแพ็ก = วาร์ปตามเพื่อน · ไม่มีแพ็ก = ไม่เดินข้ามแมพ + เปิดยาฉุกเฉิน">ซัพปลอดภัย</button></div>` : ""}
       <div class="bars">
         ${bar("hp", hero.hpPct, `${fmt(hero.hp)} / ${fmt(hero.maxHp)}`)}
         ${bar("sp", hero.spPct, `${fmt(hero.sp)} / ${fmt(hero.maxSp)}`)}
@@ -495,7 +505,7 @@ document.addEventListener("change", (e) => {
   if (n) apply(window.nc.autocfg(n, { supLock: sel.value }));
 });
 
-document.addEventListener("click", (e) => {
+document.addEventListener("click", async (e) => {
   const btn = e.target.closest("[data-act]");
   if (!btn) return;
   const act = btn.dataset.act;
@@ -518,8 +528,20 @@ document.addEventListener("click", (e) => {
     const slot = S && S.slots.find((x) => x.n === n);
     const a = slot && slot.status && slot.status.hero && slot.status.hero.autoSet;
     const pay = !!(a && a.hasPack);
-    apply(nc.autocfg(n, { sup: { warp: pay, pay: pay, dist: "close" } }));
-    apply(nc.safety(n, true));
+    btn.disabled = true;
+    try {
+      const r1 = await nc.autocfg(n, { sup: { warp: pay, pay: pay, dist: "close" } });
+      const r2 = await nc.safety(n, true);
+      const state = (r2 && r2.state) || (r1 && r1.state);
+      if (state) { S = state; render(); }
+      toast(r1 && r1.ok
+        ? (pay ? "ซัพปลอดภัย: วาร์ปตามเพื่อน · ระยะชิด · ยาฉุกเฉิน" : "ซัพปลอดภัย: ไม่เดินข้ามแมพ · ระยะชิด · ยาฉุกเฉิน")
+        : "ตั้งซัพไม่สำเร็จ (ช่องปิด/ยังไม่พร้อม)");
+    } catch (e) {
+      toast("ตั้งซัพไม่สำเร็จ");
+    } finally {
+      btn.disabled = false;
+    }
   }
   else if (act === "trim") apply(nc.trim(n));
   else if (act === "creds") openCreds(n);
