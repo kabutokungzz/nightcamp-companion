@@ -375,7 +375,7 @@ function bodyHTML(slot) {
       <div class="kv"><span>แผนที่</span><b>${esc(st.map || "—")}</b></div>
       <div class="rowline"><span class="hud-label">ภาพ</span><div class="seg">${segHTML(st.gfx)}</div><span class="spacer"></span><button class="btn tiny ghost" data-act="creds" title="จำ/ดูบัญชีของช่องนี้">บัญชี…</button><button class="btn tiny ghost" data-act="logout" title="ออกจากระบบของช่องนี้ เพื่อสลับบัญชี">ลืมบัญชี</button></div>
       <div class="rowline"><span class="hud-label">AUTO</span><span class="note">${esc(autoSummary(hero.autoSet))}</span><span class="spacer"></span><button class="btn tiny ${hero.auto ? "on" : ""}" data-act="auto" data-on="${hero.auto ? 1 : 0}" title="เปิด/ปิดออโต้ฟาร์ม (เหมือนกด Z)">AUTO: ${hero.auto ? "เปิด" : "ปิด"}</button><button class="btn tiny ${slot.safety ? "on" : ""}" data-act="safety" data-on="${slot.safety ? 1 : 0}" title="HP ≤40% หรือ SP ≤20% ให้ดื่มยาให้เอง (ตัวซัพเดินตามแล้วไม่ดื่มยา)">ยา: ${slot.safety ? "เปิด" : "ปิด"}</button><button class="btn tiny ghost" data-act="autocfg" title="ตั้งค่า AUTO ทั้งชุดจากหน้านี้ (ฟาร์ม/ยา/หยุด/ซัพ)">AUTO…</button><button class="btn tiny ghost" data-act="sell" title="ตั้งค่าขายของ/ซื้อยา/ซ่อม จากหน้านี้">ขาย/ซื้อ</button><button class="btn tiny ghost" data-act="autoset" title="เปิดหน้าตั้งค่า AUTO ของเกม: ซ่อมที่เมือง ขายของ เติมยา">ในเกม</button></div>
-      ${hero.autoSet ? `<div class="rowline"><span class="hud-label">โหมด</span>${autoModeHTML(hero.autoSet)}<span class="spacer"></span>${followHTML(hero.autoSet)}</div>` : ""}
+      ${hero.autoSet ? `<div class="rowline"><span class="hud-label">โหมด</span>${autoModeHTML(hero.autoSet)}<span class="spacer"></span>${followHTML(hero.autoSet)}<button class="btn tiny ghost" data-act="safesup" title="ตั้งซัพให้ปลอดภัย: มีแพ็ก = วาร์ปตามเพื่อน · ไม่มีแพ็ก = ไม่เดินข้ามแมพ + เปิดยาฉุกเฉิน">ซัพปลอดภัย</button></div>` : ""}
       <div class="bars">
         ${bar("hp", hero.hpPct, `${fmt(hero.hp)} / ${fmt(hero.maxHp)}`)}
         ${bar("sp", hero.spPct, `${fmt(hero.sp)} / ${fmt(hero.maxSp)}`)}
@@ -512,6 +512,15 @@ document.addEventListener("click", (e) => {
   else if (act === "autoset") apply(nc.autoset(n));
   else if (act === "sell") openSell(n);
   else if (act === "autocfg") openAuto(n);
+  else if (act === "safesup") {
+    // support that does not walk through maps: with the pack it warps after the friend,
+    // without it it stays put; the emergency potion covers the walk it still does
+    const slot = S && S.slots.find((x) => x.n === n);
+    const a = slot && slot.status && slot.status.hero && slot.status.hero.autoSet;
+    const pay = !!(a && a.hasPack);
+    apply(nc.autocfg(n, { sup: { warp: pay, pay: pay, dist: "close" } }));
+    apply(nc.safety(n, true));
+  }
   else if (act === "trim") apply(nc.trim(n));
   else if (act === "creds") openCreds(n);
   else if (act === "auto") apply(nc.auto(n, btn.dataset.on !== "1"));
