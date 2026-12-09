@@ -60,6 +60,17 @@ function autoSummary(a) {
   return `ซ่อม ${a.fix ? "≤" + a.fixAt + "%" : "ปิด"} · ขายของ${a.buy ? " · ซื้อ ยา " + a.red + "/" + a.blue : ""}`;
 }
 
+// what the support settings really are, read from the game (NC.Auto.set) — the card shows
+// this line so "ซัพปลอดภัย" has something visible to prove it took
+function supSummary(a) {
+  const s = a && a.sup;
+  if (!s) return "—";
+  const dist = { close: "ชิด", mid: "ใกล้ 250", far: "เว้น 380" }[s.dist] || s.dist;
+  const heal = Math.round((Number(s.heal) || 0.7) * 100);
+  const warp = s.warp ? (s.pay ? "วาร์ปตาม (จ่ายค่า)" : "วาร์ปตาม") : "ไม่ข้ามแมพ";
+  return `เดินตาม ${dist} · ฮีลที่ ${heal}% · ${warp}`;
+}
+
 function autoModeHTML(a) {
   const m = a.mode === "support" ? (a.supFight ? "sf" : "sup") : "farm";
   const it = (v, t, dis) => `<button class="segbtn${m === v ? " on" : ""}" data-act="automode" data-mode="${v}" ${dis ? "disabled" : ""}>${t}</button>`;
@@ -532,6 +543,12 @@ function chipsHTML(h, memMB) {
     } else if (a.fix) {
       out.push(`<span class="chip warn">ซ่อม ≤${a.fixAt}% · ต้องเปิดรอบขาย</span>`);
     }
+    // what the support is set to, so the safe-support button has a visible result
+    if (a.sup && a.mode === "support") {
+      const d = { close: "ชิด", mid: "ใกล้", far: "เว้น" }[a.sup.dist] || a.sup.dist;
+      const w = a.sup.warp ? (a.sup.pay ? "วาร์ปจ่าย" : "วาร์ป") : "ไม่ข้ามแมพ";
+      out.push(`<span class="chip" title="${esc(supSummary(a))}">ซัพ ${esc(d)} · ${esc(w)}</span>`);
+    }
   }
   if (h.ch) out.push(`<span class="chip">CH ${esc(h.ch)}${h.rtt != null ? " · " + h.rtt + "ms" : ""}</span>`);
   if (h.coins) out.push(`<span class="chip">เหรียญ ${esc(h.coins)}</span>`);
@@ -547,7 +564,7 @@ function sigOf(slot) {
     st.hero && st.hero.name, st.hero && st.hero.lv, st.hero && st.hero.job,
     st.hero && st.hero.auto, st.online, st.badgeBad, st.badge, st.map, st.error, st.psave, st.mobileOn, st.gfx,
     a ? [a.mode, a.supFight, a.supLock, (a.party || []).map((p) => p.key).join(","), a.on, a.fix, a.fixAt, a.buy, a.red, a.blue, a.at,
-      a.supportJob, a.hasPack].join(":") : ""].join("|");
+      a.supportJob, a.hasPack, a.sup ? [a.sup.dist, a.sup.warp, a.sup.pay, a.sup.heal].join(":") : ""].join(":") : ""].join("|");
 }
 
 function bodyHTML(slot) {
@@ -582,12 +599,15 @@ function bodyHTML(slot) {
     return `<div class="empty"><p>หน้าจอมีปัญหา</p><button class="btn" data-act="reload">รีโหลดจอ</button></div>`;
   }
   if (hero) {
+    const a = hero.autoSet;
+    // the safe-support preset counts as "took" only when every part is what it promises
+    const safeOn = !!(a && a.sup) && a.sup.dist === "close" && !!a.sup.warp === !!a.hasPack && !!slot.safety && !!slot.defend;
     return `<div class="who"><b>${esc(hero.name)}</b><span>Lv ${esc(hero.lv)} · ${esc(hero.job)}</span></div>
       <div class="kv"><span>บัญชี</span><b>${esc(st.account || "—")}</b></div>
       <div class="kv"><span>แผนที่</span><b>${esc(st.map || "—")}</b></div>
       <div class="rowline"><span class="hud-label">ภาพ</span><div class="seg">${segHTML(st.gfx)}</div><span class="spacer"></span><button class="btn tiny ghost" data-act="creds" title="จำ/ดูบัญชีของช่องนี้">บัญชี…</button><button class="btn tiny ghost" data-act="logout" title="ออกจากระบบของช่องนี้ เพื่อสลับบัญชี">ลืมบัญชี</button></div>
       <div class="rowline"><span class="hud-label">AUTO</span><span class="note">${esc(autoSummary(hero.autoSet))}</span><span class="spacer"></span><button class="btn tiny ${hero.auto ? "on" : ""}" data-act="auto" data-on="${hero.auto ? 1 : 0}" title="เปิด/ปิดออโต้ฟาร์ม (เหมือนกด Z)">AUTO: ${hero.auto ? "เปิด" : "ปิด"}</button><button class="btn tiny ${slot.safety ? "on" : ""}" data-act="safety" data-on="${slot.safety ? 1 : 0}" title="HP ≤40% หรือ SP ≤20% ให้ดื่มยาให้เอง (ตัวซัพเดินตามแล้วไม่ดื่มยา)">ยา: ${slot.safety ? "เปิด" : "ปิด"}</button><button class="btn tiny ghost" data-act="autocfg" title="ตั้งค่า AUTO ทั้งชุดจากหน้านี้ (ฟาร์ม/ยา/หยุด/ซัพ)">AUTO…</button><button class="btn tiny ghost" data-act="sell" title="ตั้งค่าขายของ/ซื้อยา/ซ่อม จากหน้านี้">ขาย/ซื้อ</button><button class="btn tiny ghost" data-act="autoset" title="เปิดหน้าตั้งค่า AUTO ของเกม: ซ่อมที่เมือง ขายของ เติมยา">ในเกม</button></div>
-      ${hero.autoSet ? `<div class="rowline"><span class="hud-label">โหมด</span>${autoModeHTML(hero.autoSet)}<span class="spacer"></span>${followHTML(hero.autoSet)}<button class="btn tiny ${slot.defend ? "on" : ""}" data-act="defend" data-on="${slot.defend ? 1 : 0}" title="เพื่อนอยู่คนละแมพ → สลับเป็นโฟม์ฟาร์มให้ตีป้องกันตัว แล้วกลับเป็นซัพเมื่อเพื่อนกลับ">กันตัว: ${slot.defend ? "เปิด" : "ปิด"}</button><button class="btn tiny ghost safe" data-act="safesup" title="ตั้งซัพให้ปลอดภัย: มีแพ็ก = วาร์ปตามเพื่อน · ไม่มีแพ็ก = ไม่เดินข้ามแมพ + เปิดยาฉุกเฉิน + กันตัว">ซัพปลอดภัย</button></div>` : ""}
+      ${hero.autoSet ? `<div class="rowline"><span class="hud-label">โหมด</span>${autoModeHTML(hero.autoSet)}<span class="spacer"></span>${followHTML(hero.autoSet)}<button class="btn tiny ${slot.defend ? "on" : ""}" data-act="defend" data-on="${slot.defend ? 1 : 0}" title="เพื่อนอยู่คนละแมพ → สลับเป็นโฟม์ฟาร์มให้ตีป้องกันตัว แล้วกลับเป็นซัพเมื่อเพื่อนกลับ">กันตัว: ${slot.defend ? "เปิด" : "ปิด"}</button><button class="btn tiny ghost safe ${safeOn ? "on" : ""}" data-act="safesup" title="ตั้งซัพให้ปลอดภัย: มีแพ็ก = วาร์ปตามเพื่อน · ไม่มีแพ็ก = ไม่เดินข้ามแมพ + เปิดยาฉุกเฉิน + กันตัว&#10;ตอนนี้: ${esc(supSummary(hero.autoSet))}">ซัพปลอดภัย${safeOn ? " ✓" : ""}</button></div>` : ""}
       <div class="bars">
         ${bar("hp", hero.hpPct, `${fmt(hero.hp)} / ${fmt(hero.maxHp)}`)}
         ${bar("sp", hero.spPct, `${fmt(hero.sp)} / ${fmt(hero.maxSp)}`)}
@@ -683,7 +703,7 @@ function render() {
   $("#open-all").disabled = S.slots.every((s) => s.open);
   $("#sleep-all").disabled = open === 0;
   $("#rest-all").disabled = !S.slots.some((s) => s.open && kindOf(s) === "game" && !(s.status && s.status.psave));
-  $("#wake-all").disabled = !S.slots.some((s) => s.open && s.status && s.status.psave);
+  $("#wake-all").disabled = !S.slots.some((s) => s.asleep || (s.open && s.status && s.status.psave));
   const lg = $("#logging");
   if (lg) {
     lg.textContent = `log: ${S.app.logging ? "เปิด" : "ปิด"}`;
@@ -699,11 +719,33 @@ function render() {
   $("#meta").textContent = `v${S.app.version} · ${S.app.maxSlots} จอ · RAM ${fmtMB(S.app.memMB)} · ${S.app.gameUrl}`;
 }
 
-async function apply(promise) {
-  const r = await promise;
-  const state = r && r.state ? r.state : r;
-  if (state) { S = state; render(); }
-  return !(r && r.ok === false);
+async function apply(promise, message) {
+  try {
+    const r = await promise;
+    // replies come in two shapes: { ok, state } and a plain snapshot; never let the
+    // second shape replace S with something that has no slots
+    const state = r && r.state ? r.state : (r && r.slots ? r : null);
+    if (state) { S = state; render(); }
+    const bad = !!(r && r.ok === false);
+    if (bad) {
+      toast("ทำไม่สำเร็จ · ช่องอาจปิดหรือกำลังทำงานอื่นอยู่");
+      return false;
+    }
+    if (message) toast(typeof message === "function" ? message(r, state) : message);
+    return true;
+  } catch (e) {
+    toast("ทำไม่สำเร็จ");
+    return false;
+  }
+}
+
+function slotNow(state, n) {
+  return state && state.slots ? state.slots.find((x) => x.n === n) : null;
+}
+
+function heroNow(state, n) {
+  const slot = slotNow(state, n);
+  return slot && slot.status ? slot.status.hero : null;
 }
 
 // replies come in two shapes: { ok, state } (autocfg/sellcfg/trim) and a plain
@@ -719,7 +761,10 @@ document.addEventListener("change", (e) => {
   if (!sel) return;
   const card = sel.closest(".card");
   const n = card ? Number(card.dataset.n) : 0;
-  if (n) apply(window.nc.autocfg(n, { supLock: sel.value }));
+  if (n) {
+    const name = sel.options[sel.selectedIndex] ? sel.options[sel.selectedIndex].textContent : "";
+    apply(window.nc.autocfg(n, { supLock: sel.value }), "ติดตาม: " + name);
+  }
 });
 
 document.addEventListener("click", async (e) => {
@@ -730,47 +775,80 @@ document.addEventListener("click", async (e) => {
   const n = card ? Number(card.dataset.n) : 0;
   if (!n) return;
   const nc = window.nc;
-  if (act === "open") apply(nc.open(n));
+  if (act === "open") apply(nc.open(n), `กำลังเปิดช่อง ${n}…`);
   else if (act === "focus") apply(nc.focus(n));
-  else if (act === "sleep") apply(nc.sleep(n));
-  else if (act === "wake") apply(nc.wake(n));
-  else if (act === "psave") apply(nc.psave(n, btn.dataset.on !== "1"));
-  else if (act === "gfx") apply(nc.gfx(n, btn.dataset.mode));
-  else if (act === "autoset") apply(nc.autoset(n));
+  else if (act === "sleep") apply(nc.sleep(n), `ช่อง ${n} หลับแล้ว · คืนแรม`);
+  else if (act === "wake") apply(nc.wake(n), `กำลังปลุกช่อง ${n}…`);
+  else if (act === "psave") {
+    const want = btn.dataset.on !== "1";
+    apply(nc.psave(n, want), want
+      ? `พักจอช่อง ${n} แล้ว · จอมืด AUTO ยังทำงาน`
+      : `ปลุกช่อง ${n} แล้ว · คืนโหมดจอเดิม`);
+  }
+  else if (act === "gfx") {
+    const modes = { auto: "อัตโนมัติ", high: "สูง", mid: "กลาง", low: "ต่ำ" };
+    apply(nc.gfx(n, btn.dataset.mode), `ภาพ: ${modes[btn.dataset.mode] || btn.dataset.mode}`);
+  }
+  else if (act === "autoset") apply(nc.autoset(n), "เปิดหน้าตั้งค่า AUTO ในเกมแล้ว");
   else if (act === "sell") openSell(n);
   else if (act === "autocfg") openAuto(n);
   else if (act === "safesup") {
     // support that does not walk through maps: with the pack it warps after the friend,
     // without it it stays put; the emergency potion covers the walk it still does
-    const slot = S && S.slots.find((x) => x.n === n);
-    const a = slot && slot.status && slot.status.hero && slot.status.hero.autoSet;
-    const pay = !!(a && a.hasPack);
+    const slot0 = S && S.slots.find((x) => x.n === n);
+    const a0 = slot0 && slot0.status && slot0.status.hero && slot0.status.hero.autoSet;
+    const pay = !!(a0 && a0.hasPack);
     btn.disabled = true;
     try {
       // the preset's promise: warp/potion/defend + close follow distance, nothing else
       // (it must not touch farm.range/farm.radius — those are the user's own setting)
       const r1 = await nc.autocfg(n, { sup: { warp: pay, pay: pay, dist: "close" } });
-      const r2 = await nc.safety(n, true); // plain snapshot, taken before กันตัว flips
+      await nc.safety(n, true); // plain snapshot, taken before กันตัว flips
       const r3 = await nc.defend(n, true); // plain snapshot taken after it flips
-      const state = snapState(r3) || snapState(r2) || snapState(r1);
+      const state = snapState(r3) || snapState(r1);
       if (state) { S = state; render(); }
-      toast(r1 && r1.ok
-        ? (pay ? "ซัพปลอดภัย: วาร์ปตามเพื่อน · ระยะชิด · ยาฉุกเฉิน" : "ซัพปลอดภัย: ไม่เดินข้ามแมพ · ระยะชิด · ยาฉุกเฉิน")
-        : "ตั้งซัพไม่สำเร็จ (ช่องปิด/ยังไม่พร้อม)");
+      // read back what the game reports, so a preset that did not take says so
+      const a1 = heroNow(state, n) && heroNow(state, n).autoSet;
+      const sup = a1 && a1.sup;
+      const slot1 = slotNow(state, n);
+      const miss = [];
+      if (!r1 || r1.ok === false) miss.push("บันทึกค่า");
+      if (!sup || sup.dist !== "close") miss.push("ระยะชิด");
+      if (!sup || !!sup.warp !== pay) miss.push("วาร์ป");
+      if (!slot1 || !slot1.safety) miss.push("ยาฉุกเฉิน");
+      if (!slot1 || !slot1.defend) miss.push("กันตัว");
+      if (miss.length) {
+        toast("ตั้งซัพแล้ว แต่ยังไม่ติด: " + miss.join(" · "));
+      } else {
+        const tail = a1 && !a1.supportJob ? " · ตัวนี้ยังไม่ได้เป็นซัพ" : "";
+        toast((pay ? "ซัพปลอดภัย ✓ วาร์ปตาม · ระยะชิด · ยาฉุกเฉิน · กันตัว" : "ซัพปลอดภัย ✓ ไม่ข้ามแมพ · ระยะชิด · ยาฉุกเฉิน · กันตัว") + tail);
+      }
     } catch (e) {
       toast("ตั้งซัพไม่สำเร็จ");
     } finally {
       btn.disabled = false;
     }
   }
-  else if (act === "trim") apply(nc.trim(n));
+  else if (act === "trim") apply(nc.trim(n), `บีบแรมช่อง ${n} แล้ว`);
   else if (act === "creds") openCreds(n);
-  else if (act === "auto") apply(nc.auto(n, btn.dataset.on !== "1"));
-  else if (act === "safety") apply(nc.safety(n, btn.dataset.on !== "1"));
-  else if (act === "defend") apply(nc.defend(n, btn.dataset.on !== "1"));
+  else if (act === "auto") {
+    const want = btn.dataset.on !== "1";
+    apply(nc.auto(n, want), `AUTO: ${want ? "เปิด" : "ปิด"}`);
+  }
+  else if (act === "safety") {
+    const want = btn.dataset.on !== "1";
+    apply(nc.safety(n, want), `ยาฉุกเฉิน: ${want ? "เปิด" : "ปิด"}`);
+  }
+  else if (act === "defend") {
+    const want = btn.dataset.on !== "1";
+    apply(nc.defend(n, want), want
+      ? "กันตัว: เปิด (เพื่อนออกแมพ → สลับฟาร์มให้)"
+      : "กันตัว: ปิด");
+  }
   else if (act === "automode") {
     const m = btn.dataset.mode;
-    apply(nc.autocfg(n, m === "farm" ? { mode: "farm" } : { mode: "support", supFight: m === "sf" }));
+    apply(nc.autocfg(n, m === "farm" ? { mode: "farm" } : { mode: "support", supFight: m === "sf" }),
+      m === "farm" ? "โหมด: ฟาร์ม" : m === "sf" ? "โหมด: ซัพ + ตี" : "โหมด: ซัพ");
   }
   else if (act === "autologin") {
     btn.disabled = true;
@@ -790,42 +868,69 @@ document.addEventListener("click", async (e) => {
       btn.disabled = false;
     }
   }
-  else if (act === "logout") { if (confirm("ลืมบัญชีของช่องนี้? ต้องล็อกอินใหม่เพื่อเปลี่ยนบัญชี")) apply(nc.logout(n)); }
-  else if (act === "reload") apply(nc.reload(n));
-  else if (act === "close") apply(nc.close(n));
-  else if (act === "mobile") apply(nc.mobile(n, btn.dataset.on !== "1"));
+  else if (act === "logout") { if (confirm("ลืมบัญชีของช่องนี้? ต้องล็อกอินใหม่เพื่อเปลี่ยนบัญชี")) apply(nc.logout(n), "ออกจากระบบแล้ว — ล็อกอินบัญชีอื่นได้"); }
+  else if (act === "reload") apply(nc.reload(n), `รีโหลดช่อง ${n} แล้ว`);
+  else if (act === "close") apply(nc.close(n), `ปิดช่อง ${n} แล้ว`);
+  else if (act === "mobile") {
+    const want = btn.dataset.on !== "1";
+    apply(nc.mobile(n, want), `มือถือ: ${want ? "เปิด" : "ปิด"}`);
+  }
 });
 
 $("#open-all").addEventListener("click", async () => {
   if (!S) return;
-  for (const s of S.slots) if (!s.open) await (s.asleep ? window.nc.wake(s.n) : window.nc.open(s.n));
+  let n = 0;
+  for (const s of S.slots) if (!s.open) { await (s.asleep ? window.nc.wake(s.n) : window.nc.open(s.n)); n++; }
+  toast(n ? `กำลังเปิด ${n} ช่อง…` : "ทุกช่องเปิดอยู่แล้ว");
 });
 
 $("#sleep-all").addEventListener("click", async () => {
   if (!S) return;
-  for (const s of S.slots) if (s.open) await window.nc.sleep(s.n);
+  let n = 0;
+  for (const s of S.slots) if (s.open) { await window.nc.sleep(s.n); n++; }
+  toast(n ? `หลับ ${n} ช่องแล้ว · คืนแรม` : "ไม่มีช่องที่เปิดอยู่");
 });
 
 $("#rest-all").addEventListener("click", async () => {
   if (!S) return;
+  let n = 0;
   for (const s of S.slots) {
-    if (s.open && kindOf(s) === "game" && !(s.status && s.status.psave)) await window.nc.psave(s.n, true);
+    if (s.open && kindOf(s) === "game" && !(s.status && s.status.psave)) {
+      const r = await window.nc.psave(s.n, true);
+      if (!r || r.ok !== false) n++;
+    }
   }
+  toast(n ? `พักจอ ${n} ช่องแล้ว · จอมืด` : "พักจอไม่ได้ (ต้องอยู่ในเกม และยังไม่ถูกพักอยู่)");
 });
 
 $("#wake-all").addEventListener("click", async () => {
   if (!S) return;
-  for (const s of S.slots) if (s.open && s.status && s.status.psave) await window.nc.psave(s.n, false);
+  let n = 0;
+  for (const s of S.slots) {
+    if (s.asleep) { await window.nc.wake(s.n); n++; }
+    else if (s.open && s.status && s.status.psave) {
+      const r = await window.nc.psave(s.n, false);
+      if (!r || r.ok !== false) n++;
+    }
+  }
+  toast(n ? `ปลุก ${n} ช่องแล้ว` : "ไม่มีช่องที่ถูกพักจอหรือหลับไว้");
 });
 
 $("#logs").addEventListener("click", () => window.nc.openLogs());
 
-$("#logging").addEventListener("click", () => {
-  if (S) window.nc.logging(!S.app.logging);
+$("#logging").addEventListener("click", async () => {
+  if (!S) return;
+  const want = !S.app.logging;
+  const r = await window.nc.logging(want);
+  const st = r && r.state ? r.state : r;
+  if (st && st.slots) { S = st; render(); }
+  toast(`log: ${want ? "เปิด" : "ปิด"}${want ? " — เริ่มบันทึกแล้ว" : " — หยุดบันทึก"}`);
 });
 
 $("#notify").addEventListener("click", () => {
-  if (S) apply(window.nc.notify(!notifyOn(S.app)));
+  if (!S) return;
+  const want = !notifyOn(S.app);
+  apply(window.nc.notify(!notifyOn(S.app)), `แจ้งเตือน: ${want ? "เปิด" : "ปิด"}`);
 });
 
 $("#sell-close").addEventListener("click", closeSell);
@@ -855,8 +960,8 @@ $("#sell-save").addEventListener("click", async () => {
   const res = await window.nc.sellcfg(n, patch);
   if (sellSlot !== n || $("#sell-modal").hidden) return;
   if (res && res.state) { S = res.state; render(); }
-  if (res && res.ok) { $("#sell-note").textContent = "ชุดเดียวกับหน้าตั้งค่า AUTO ของเกม"; closeSell(); }
-  else $("#sell-note").textContent = "บันทึกไม่สำเร็จ — ช่องปิดหรือยังไม่พร้อม";
+  if (res && res.ok) { $("#sell-note").textContent = "ชุดเดียวกับหน้าตั้งค่า AUTO ของเกม"; closeSell(); toast("บันทึกการขาย/ซื้อแล้ว"); }
+  else { $("#sell-note").textContent = "บันทึกไม่สำเร็จ — ช่องปิดหรือยังไม่พร้อม"; toast("บันทึกการขาย/ซื้อไม่สำเร็จ"); }
 });
 $("#sell-modal").addEventListener("click", (e) => {
   if (e.target.id === "sell-modal") closeSell();
@@ -886,8 +991,8 @@ $("#auto-save").addEventListener("click", async () => {
     if (r && r.state) state = r.state;
   }
   if (state) { S = state; render(); }
-  if (ok) { $("#auto-note").textContent = "ชุดเดียวกับหน้าตั้งค่า AUTO ของเกม"; closeAuto(); }
-  else $("#auto-note").textContent = "บันทึกไม่สำเร็จ — ช่องปิดหรือยังไม่พร้อม";
+  if (ok) { $("#auto-note").textContent = "ชุดเดียวกับหน้าตั้งค่า AUTO ของเกม"; closeAuto(); toast("บันทึก AUTO แล้ว"); }
+  else { $("#auto-note").textContent = "บันทึกไม่สำเร็จ — ช่องปิดหรือยังไม่พร้อม"; toast("บันทึก AUTO ไม่สำเร็จ"); }
 });
 $("#auto-modal").addEventListener("click", (e) => {
   if (e.target.id === "auto-modal") closeAuto();
@@ -940,14 +1045,16 @@ $("#creds-save").addEventListener("click", async () => {
   const n = credsSlot;
   const res = await window.nc.credsSet(n, $("#cred-user").value.trim(), $("#cred-pass").value);
   if (res && res.state) { S = res.state; render(); }
-  if (res && res.ok) { closeCreds(); return; }
+  if (res && res.ok) { closeCreds(); toast("จำบัญชีของช่อง " + n + " แล้ว"); return; }
   $("#creds-note").textContent = "บันทึกไม่สำเร็จ (เครื่องนี้เข้ารหัสไม่ได้)";
+  toast("บันทึกบัญชีไม่สำเร็จ — เครื่องนี้เข้ารหัสไม่ได้");
 });
 $("#creds-clear").addEventListener("click", async () => {
   if (!credsSlot) return;
   const res = await window.nc.credsClear(credsSlot);
   if (res && res.state) { S = res.state; render(); }
   closeCreds();
+  toast(res && res.ok === false ? "ลืมบัญชีไม่สำเร็จ" : "ลืมบัญชีแล้ว — ต้องล็อกอินใหม่");
 });
 $("#cred-show").addEventListener("change", () => {
   $("#cred-pass").type = $("#cred-show").checked ? "text" : "password";

@@ -312,8 +312,16 @@ function maybeNotify(s, prev, next) {
   if (p.kind !== "game") return;
   const who = h.name || ("ช่อง " + s.n); // never the account (it can be an e-mail) in a toast
   const sameHero = !p.hero || (p.hero.name || "") === (h.name || "");
-  if (p.online === true && n.online === false) {
-    notifySlot(s, "disconnect", "ช่อง " + s.n + " หลุดการเชื่อมต่อ", who + (n.map ? " · " + n.map : "") + " — กลับเข้าสู่เกมอีกครั้ง");
+  // a map change (transferring/syncing/channel/...) is not a disconnect; a real drop is only
+  // reported once it has lasted a few seconds
+  const TRANSIENT = { connecting: 1, checking: 1, reconnecting: 1, syncing: 1, transferring: 1, channel: 1 };
+  if (n.online) {
+    s.offSince = 0;
+  } else if (!TRANSIENT[n.net]) {
+    if (!s.offSince) s.offSince = Date.now();
+    if (Date.now() - s.offSince >= 4000) {
+      notifySlot(s, "disconnect", "ช่อง " + s.n + " หลุดการเชื่อมต่อ", who + (n.map ? " · " + n.map : "") + " — กำลังลองต่อใหม่");
+    }
   }
   if (sameHero && p.hero && !p.hero.dead && h.dead) {
     notifySlot(s, "death", who + " ตาย", "ช่อง " + s.n + (n.map ? " · " + n.map : "") + " — เปิดการ์ดช่อง " + s.n);
@@ -612,6 +620,17 @@ async function probeSlot(s) {
     if (tid) clearTimeout(tid);
     s.probing = false;
   }
+}
+
+// a write should show on the card at once: read that screen again before the snapshot goes
+// back, so a toggle or the safe-support preset is reported from what the game really has.
+// A busy screen must not hold the click for the full probe timeout; its next tick updates.
+async function refreshStatus(n) {
+  const s = slots.get(n);
+  if (!s || !s.win || s.win.isDestroyed()) return;
+  for (let i = 0; i < 10 && s.probing; i++) await new Promise((r) => setTimeout(r, 100));
+  s.nextAt = 0;
+  await Promise.race([probeSlot(s), new Promise((r) => setTimeout(r, 2500))]);
 }
 
 function setStatus(s, next) {
@@ -1067,9 +1086,10 @@ async function setPowerSave(n, on) {
 // the game's own quality preset (ESC > ตั้งค่า > คุณภาพภาพ): auto / high / mid / low
 async function setGfx(n, mode) {
   const modes = ["auto", "high", "mid", "low"];
-  if (!modes.includes(mode)) return;
+  if (!modes.includes(mode)) return false;
   const s = slots.get(n);
-  if (!s || !s.win || s.win.isDestroyed()) return;
+  if (!s || !s.win || s.win.isDestroyed()) return false;
+  let ok = false;
   try {
     const r = await withTimeout(s.win.webContents.executeJavaScript(
       `(() => {
@@ -1078,9 +1098,11 @@ async function setGfx(n, mode) {
         G.set("mode", ${JSON.stringify(mode)});
         return (G.S && G.S.mode) || "ok";
       })()`, true), 4000);
+    ok = r === mode || r === "ok";
     log("slot.gfx", { slot: n, mode, result: r });
   } catch (e) { warn("slot.gfx.failed", { slot: n, error: String(e && e.message) }); }
   broadcast();
+  return ok;
 }
 
 // "ลืมบัญชี": the game's own sign-out (online/conn.js O.logout) — the saved way in
@@ -1226,8 +1248,9 @@ async function autoLogin(n) {
 // selling round, potion refill) so every option is the game's, not a copy of it.
 async function openAutoSet(n) {
   const s = slots.get(n);
-  if (!s || !s.win || s.win.isDestroyed()) return;
+  if (!s || !s.win || s.win.isDestroyed()) return false;
   focusSlot(n);
+  let ok = false;
   try {
     const r = await withTimeout(s.win.webContents.executeJavaScript(
       `(() => {
@@ -1237,9 +1260,11 @@ async function openAutoSet(n) {
         A.openSet(g);
         return "ok";
       })()`, true), 4000);
+    ok = r === "ok";
     log("slot.autoset.open", { slot: n, result: r });
   } catch (e) { warn("slot.autoset.failed", { slot: n, error: String(e && e.message) }); }
   broadcast();
+  return ok;
 }
 
 // ---- the AUTO switch and the emergency drink (the support mode's own potion step
@@ -1325,7 +1350,8 @@ function setLogging(on) {
 
 async function setAuto(n, on) {
   const s = slots.get(n);
-  if (!s || !s.win || s.win.isDestroyed()) return;
+  if (!s || !s.win || s.win.isDestroyed()) return false;
+  let ok = false;
   try {
     const r = await withTimeout(s.win.webContents.executeJavaScript(
       `(() => {
@@ -1336,9 +1362,11 @@ async function setAuto(n, on) {
         else A.toggle(g);
         return !!A.on;
       })()`, true), 4000);
+    ok = r === true || r === "already";
     log("slot.auto", { slot: n, on: !!on, result: r });
   } catch (e) { warn("slot.auto.failed", { slot: n, error: String(e && e.message) }); }
   broadcast();
+  return ok;
 }
 
 function setSafety(n, on) {
@@ -1402,7 +1430,7 @@ async function setAutoCfg(n, cfg) {
     if (typeof p.pay === "boolean") out.pay = p.pay;
     if (Object.keys(out).length) patch.sup = out;
   }
-  if (!Object.keys(patch).length) return;
+  if (!Object.keys(patch).length) return true;
   try {
     const r = await withTimeout(s.win.webContents.executeJavaScript(
       `(() => {
@@ -1775,24 +1803,63 @@ if (!gotLock) {
     ipcMain.handle("nc:slot/park", (_e, n, on) => { if (validSlot(n)) parkSlot(n, !!on); return snapshot(); });
     ipcMain.handle("nc:slot/reload", (_e, n) => { if (validSlot(n)) reloadSlot(n); return snapshot(); });
     ipcMain.handle("nc:slot/close", (_e, n) => { if (validSlot(n)) closeSlot(n); return snapshot(); });
-    ipcMain.handle("nc:slot/mobile", async (_e, n, on) => { if (validSlot(n)) await setMobile(n, !!on); return snapshot(); });
+    ipcMain.handle("nc:slot/mobile", async (_e, n, on) => {
+      let ok = false;
+      if (validSlot(n)) ok = await setMobile(n, !!on);
+      return { ok, state: snapshot() };
+    });
     ipcMain.handle("nc:slot/psave", async (_e, n, on) => {
       let ok = false;
-      if (validSlot(n)) { const r = await setPowerSave(n, !!on); ok = !!(r && r.ok); }
+      if (validSlot(n)) {
+        const r = await setPowerSave(n, !!on);
+        ok = !!(r && r.ok);
+        if (ok) await refreshStatus(n); // the black screen is the game's; read it back
+      }
       return { ok, state: snapshot() };
     });
     ipcMain.handle("nc:slot/sleep", (_e, n) => { if (validSlot(n)) sleepSlot(n); return snapshot(); });
     ipcMain.handle("nc:slot/wake", (_e, n) => { if (validSlot(n)) wakeSlot(n); return snapshot(); });
-    ipcMain.handle("nc:slot/gfx", async (_e, n, mode) => { if (validSlot(n)) await setGfx(n, String(mode || "")); return snapshot(); });
-    ipcMain.handle("nc:slot/logout", async (_e, n) => { if (validSlot(n)) await logoutSlot(n); return snapshot(); });
+    ipcMain.handle("nc:slot/gfx", async (_e, n, mode) => {
+      let ok = false;
+      if (validSlot(n)) {
+        ok = await setGfx(n, String(mode || ""));
+        if (ok) await refreshStatus(n);
+      }
+      return { ok, state: snapshot() };
+    });
+    ipcMain.handle("nc:slot/logout", async (_e, n) => {
+      let ok = false;
+      if (validSlot(n)) { const r = await logoutSlot(n); ok = !!(r && r.ok); }
+      return { ok, state: snapshot() };
+    });
     ipcMain.handle("nc:slot/autologin", async (_e, n) => (validSlot(n) ? await autoLogin(n) : { ok: false, why: "slot", state: snapshot() }));
-    ipcMain.handle("nc:slot/autoset", async (_e, n) => { if (validSlot(n)) await openAutoSet(n); return snapshot(); });
-    ipcMain.handle("nc:slot/auto", async (_e, n, on) => { if (validSlot(n)) await setAuto(n, !!on); return snapshot(); });
-    ipcMain.handle("nc:slot/safety", (_e, n, on) => { if (validSlot(n)) setSafety(n, !!on); return snapshot(); });
-    ipcMain.handle("nc:slot/defend", (_e, n, on) => { if (validSlot(n)) setDefend(n, !!on); return snapshot(); });
+    ipcMain.handle("nc:slot/autoset", async (_e, n) => {
+      let ok = false;
+      if (validSlot(n)) ok = await openAutoSet(n);
+      return { ok, state: snapshot() };
+    });
+    ipcMain.handle("nc:slot/auto", async (_e, n, on) => {
+      let ok = false;
+      if (validSlot(n)) {
+        ok = await setAuto(n, !!on);
+        if (ok) await refreshStatus(n); // NC.Auto.on is the truth, not the click
+      }
+      return { ok, state: snapshot() };
+    });
+    ipcMain.handle("nc:slot/safety", (_e, n, on) => {
+      if (validSlot(n)) setSafety(n, !!on);
+      return { ok: validSlot(n), state: snapshot() };
+    });
+    ipcMain.handle("nc:slot/defend", (_e, n, on) => {
+      if (validSlot(n)) setDefend(n, !!on);
+      return { ok: validSlot(n), state: snapshot() };
+    });
     ipcMain.handle("nc:slot/autocfg", async (_e, n, cfg) => {
       let ok = false;
-      if (validSlot(n) && cfg && typeof cfg === "object") ok = await setAutoCfg(n, cfg);
+      if (validSlot(n) && cfg && typeof cfg === "object") {
+        ok = await setAutoCfg(n, cfg);
+        if (ok) await refreshStatus(n); // the card and the safe-support read-back need the real values
+      }
       return { ok, state: snapshot() };
     });
     ipcMain.handle("nc:slot/sellcfg", async (_e, n, p) => {

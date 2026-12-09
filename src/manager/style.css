@@ -50,6 +50,7 @@ body { display: grid; grid-template-rows: auto 1fr auto; height: 100%; min-heigh
   appearance: none; border: 1px solid var(--line); background: var(--panel-2); color: var(--ink);
   border-radius: 10px; padding: 8px 12px; font: inherit; font-size: 13px; cursor: pointer;
   transition: border-color .15s, background .15s, transform .05s;
+  flex: none; white-space: nowrap;
 }
 .btn:hover { border-color: #4a4380; background: rgba(53, 47, 92, .6); }
 .btn:active { transform: translateY(1px); }
