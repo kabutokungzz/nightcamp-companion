@@ -135,8 +135,11 @@ function followHTML(a) {
 }
 
 function autoFormHTML(a) {
+  const noPack = a && a.hasPack === false
+    ? `<div class="hint warn">ยังไม่มี AUTO Premium — ค่าที่ตั้งจะถูกเก็บไว้ แต่ส่วนที่ติด Premium จะยังไม่ทำงาน</div>`
+    : "";
   if (window.NCAutoPanel && window.NCAutoSpec) {
-    try { return window.NCAutoPanel.render(window.NCAutoSpec, a || {}); } catch (e) { /* fall through to the built-in form */ }
+    try { return noPack + window.NCAutoPanel.render(window.NCAutoSpec, a || {}); } catch (e) { /* fall through to the built-in form */ }
   }
   const f = a && a.farm;
   if (!f) return `<p class="hint">อ่านค่าตั้ง AUTO ไม่ครบ (ต้องอยู่ในเกม)</p>`;
@@ -344,9 +347,11 @@ function chipsHTML(h, memMB) {
 function sigOf(slot) {
   const st = slot.status || {};
   const a = st.hero && st.hero.autoSet;
-  return [slot.open, slot.parked, slot.mobile, slot.asleep, slot.safety, slot.defend, st.kind, st.account, st.hero && st.hero.name, st.hero && st.hero.lv,
+  return [slot.open, slot.parked, slot.mobile, slot.asleep, slot.safety, slot.defend, slot.savedUser, st.kind, st.account,
+    st.hero && st.hero.name, st.hero && st.hero.lv, st.hero && st.hero.job,
     st.hero && st.hero.auto, st.online, st.badgeBad, st.badge, st.map, st.error, st.psave, st.mobileOn, st.gfx,
-    a ? [a.mode, a.supFight, a.supLock, (a.party || []).map((p) => p.key).join(","), a.on, a.fix, a.fixAt, a.buy, a.red, a.blue, a.at].join(":") : ""].join("|");
+    a ? [a.mode, a.supFight, a.supLock, (a.party || []).map((p) => p.key).join(","), a.on, a.fix, a.fixAt, a.buy, a.red, a.blue, a.at,
+      a.supportJob, a.hasPack].join(":") : ""].join("|");
 }
 
 function bodyHTML(slot) {
@@ -497,6 +502,14 @@ async function apply(promise) {
   return !(r && r.ok === false);
 }
 
+// replies come in two shapes: { ok, state } (autocfg/sellcfg/trim) and a plain
+// snapshot (safety/defend/…). Returns the snapshot or null.
+function snapState(r) {
+  if (!r) return null;
+  if (r.state) return r.state;
+  return r.slots ? r : null;
+}
+
 document.addEventListener("change", (e) => {
   const sel = e.target.closest('[data-act="follow"]');
   if (!sel) return;
@@ -530,10 +543,12 @@ document.addEventListener("click", async (e) => {
     const pay = !!(a && a.hasPack);
     btn.disabled = true;
     try {
-      const r1 = await nc.autocfg(n, { sup: { warp: pay, pay: pay, dist: "close" }, farm: { radius: 300 } });
-      const r2 = await nc.safety(n, true);
-      await nc.defend(n, true);
-      const state = (r2 && r2.state) || (r1 && r1.state);
+      // the preset's promise: warp/potion/defend + close follow distance, nothing else
+      // (it must not touch farm.range/farm.radius — those are the user's own setting)
+      const r1 = await nc.autocfg(n, { sup: { warp: pay, pay: pay, dist: "close" } });
+      const r2 = await nc.safety(n, true); // plain snapshot, taken before กันตัว flips
+      const r3 = await nc.defend(n, true); // plain snapshot taken after it flips
+      const state = snapState(r3) || snapState(r2) || snapState(r1);
       if (state) { S = state; render(); }
       toast(r1 && r1.ok
         ? (pay ? "ซัพปลอดภัย: วาร์ปตามเพื่อน · ระยะชิด · ยาฉุกเฉิน" : "ซัพปลอดภัย: ไม่เดินข้ามแมพ · ระยะชิด · ยาฉุกเฉิน")

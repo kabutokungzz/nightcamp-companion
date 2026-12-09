@@ -11,6 +11,8 @@
    - pct (percent)   select (or number when there are no options); stored 0..1,
                      shown 0..100. The control carries data-unit="pct".
    - select / gear   value strings (or numbers when every option is numeric).
+                     optionsFrom:"party" appends values.party members from the spec's
+                     own options, so a locked friend reads by name.
    - number          <input type="number"> with min/max/step from the spec. */
 (function () {
   "use strict";
@@ -195,6 +197,17 @@
     }
 
     var options = normOptions(row.options);
+    // optionsFrom:"party" — append the live party list (values.party) after the
+    // spec's own options, so a locked friend shows their name, not the raw key.
+    if (String(row.optionsFrom || "").toLowerCase() === "party") {
+      var members = values && Array.isArray(values.party) ? values.party : [];
+      for (var m = 0; m < members.length; m++) {
+        var mem = members[m];
+        if (!mem || mem.key === undefined || mem.key === null || mem.key === "") continue;
+        var name = mem.name === undefined || mem.name === null || mem.name === "" ? mem.key : mem.name;
+        options.push({ v: mem.key, t: name + (mem.leader ? " (หัวหน้า)" : "") });
+      }
+    }
     var selectLike = SELECT_TYPES[type] || (type !== "number" && options.length > 0);
 
     if (selectLike && (options.length > 0 || type === "select" || type === "gear" || pct)) {

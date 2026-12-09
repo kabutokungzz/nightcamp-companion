@@ -14,6 +14,7 @@
  *           label: string,             // short Thai
  *           type: "bool" | "select" | "number" | "time" | "gear",
  *           options?: [[value, label], ...],   // select / gear
+ *           optionsFrom?: "party",             // select: append live party members from values.party
  *           min?: number, max?: number, step?: number,  // number
  *           hint?: string,
  *           premium?: boolean          // only this row needs AUTO Premium
@@ -148,7 +149,7 @@ window.NCAutoSpec = [
       },
       { path: "supFight", label: "ซัพแล้วช่วยตี", type: "bool", hint: "ว่างจากฮีล/บัฟแล้วช่วยตีมอนรอบเพื่อน" },
       {
-        path: "supLock", label: "ล็อกเพื่อนที่ตาม", type: "select",
+        path: "supLock", label: "ล็อกเพื่อนที่ตาม", type: "select", optionsFrom: "party",
         options: [["", "อัตโนมัติ (หัวตี้/ใกล้สุด)"]],
         hint: "คลิกที่ตัวเพื่อนในเกมแล้วเลือก 'ตามซัพคนนี้'"
       },

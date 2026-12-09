@@ -156,7 +156,9 @@ const PROBE_JS = `(() => {
   out.psave = !!(NC && NC.PowerSave && NC.PowerSave.on);
   out.gfx = (NC && NC.Gfx && NC.Gfx.S && NC.Gfx.S.mode) || "";
   const abs = (u) => { try { return u ? new URL(String(u), document.baseURI).href : ""; } catch (e) { return ""; } };
-  if (out.online && !out.lobby && !out.login && !out.intro && p && NC.HudView && typeof NC.HudView.hero === "function") {
+  // the hero is read whenever the game has one, online or not: a reconnecting screen keeps its
+  // last hero (kind "game", online false -> the manager's ออฟไลน์ badge) instead of dropping it
+  if (!out.lobby && !out.login && !out.intro && p && NC.HudView && typeof NC.HudView.hero === "function") {
     try {
       const h = NC.HudView.hero(p);
       let weight = null;
@@ -213,6 +215,7 @@ const PROBE_JS = `(() => {
           autoSet = {
             on: S ? !!S.on : false, fix: S ? !!S.fix : false, fixAt: S ? Math.round((S.fixAt || 0) * 100) : 0,
             buy: S ? !!S.buy : false, red: S ? (S.red | 0) : 0, blue: S ? (S.blue | 0) : 0, atCamp: S ? !!S.atCamp : false,
+            at: S && typeof S.at === "number" ? S.at : null,
             mode: A.mode === "support" ? "support" : "farm", supFight: !!A.supFight, supLock: A.supLock || "",
             supportJob: !!(NC.AutoSupport && NC.AutoSupport.supportJob ? NC.AutoSupport.supportJob(p.job) : (NC.isSupportJob && NC.isSupportJob(p.job))),
             hasPack: !!(NC.AutoPremium && NC.AutoPremium.days ? NC.AutoPremium.days() > 0 : (NC.AutoPremium && NC.AutoPremium.has && NC.AutoPremium.has())),
@@ -324,7 +327,11 @@ async function probeSlot(s) {
       new Promise((_, reject) => { tid = setTimeout(() => reject(new Error("probe timeout")), PROBE_TIMEOUT_MS); }),
     ]);
     if ((s.probeGen || 0) !== gen) return; // the page navigated while this read was in flight
-    setStatus(s, deriveStatus(r));
+    const next = deriveStatus(r);
+    // a failed main-frame load leaves an error page with no NC at all: its answer looks like an
+    // empty document. Keep the error (and the reason) until a real game document answers.
+    const keepError = next.kind === "loading" && !r.ready && s.status && s.status.kind === "error";
+    if (!keepError) setStatus(s, next);
     maybeSafety(s);
     maybeDefend(s);
     s.probeBackoff = 0;
@@ -369,7 +376,7 @@ function setStatus(s, next) {
   try {
     const ph = prev.hero, nh = next.hero;
     if (ph && nh && next.kind === "game") {
-      const who = { slot: s.n, hero: nh.name, lv: nh.lv };
+      const who = { slot: s.n, hero: nh.name, heroLv: nh.lv };
       if (!ph.dead && nh.dead) log("slot.death", who);
       if (ph.dead && !nh.dead) log("slot.revive", who);
       if (!!ph.auto !== !!nh.auto) log("slot.auto.state", { ...who, on: !!nh.auto });
@@ -387,7 +394,7 @@ function setStatus(s, next) {
   } catch { /* a log line must never stop the probe */ }
   if (changed) {
     if (next.kind === "game" && next.hero) {
-      log("slot.status", { slot: s.n, kind: next.kind, account: next.account, hero: next.hero.name, lv: next.hero.lv, map: next.map, online: next.online, psave: !!next.psave, gfx: next.gfx || "", auto: next.hero.autoSet || null });
+      log("slot.status", { slot: s.n, kind: next.kind, account: next.account, hero: next.hero.name, heroLv: next.hero.lv, map: next.map, online: next.online, psave: !!next.psave, gfx: next.gfx || "", auto: next.hero.autoSet || null });
     } else if (next.kind === "error") {
       logErr("slot.status", { slot: s.n, kind: next.kind, error: next.error });
     } else {
@@ -442,8 +449,16 @@ function createSlot(n, { focus = false, restore = false } = {}) {
   const snap = path.join(sleepDir, `slot${n}.json`);
   const pref = ["on", "off", "auto"].includes(st.restPref) ? st.restPref : "";
   const args = [`--nc-slot=${n}`];
-  if (pref) args.push(`--nc-pref=${pref}`);
-  else args.push(`--nc-mobile=${mobile ? 1 : 0}`);
+  if (pref) {
+    // a parked (หลับ) screen that never got its power-save pref back: put it back on this boot,
+    // then drop it — a transient pref must not keep winning over the มือถือ toggle
+    args.push(`--nc-pref=${pref}`);
+    st.restPref = null;
+    saveState();
+  } else if (st.mobileSet && typeof st.mobile === "boolean") {
+    // only an owner-set value: a slot that was never toggled leaves the game's own pref alone
+    args.push(`--nc-mobile=${mobile ? 1 : 0}`);
+  }
   if (restore && fs.existsSync(snap)) args.push(`--nc-restore=${snap}`);
   const win = new BrowserWindow({
     ...fitBounds(st.x, st.y, width, height),
@@ -495,7 +510,14 @@ function createSlot(n, { focus = false, restore = false } = {}) {
   });
   win.on("render-process-gone", (_e, d) => { logErr("slot.renderer.gone", { slot: n, reason: d && d.reason }); s.status = { kind: "error", error: (d && d.reason) || "crashed" }; broadcast(); });
   win.webContents.on("did-fail-load", (_e, code, desc, url, main) => {
-    if (main && code !== -3) logErr("slot.load.failed", { slot: n, code, desc: String(desc || "").slice(0, 120), url: String(url || "").slice(0, 200) });
+    if (!main || code === -3) return; // -3 = ERR_ABORTED: a navigation replaced this one on purpose
+    const text = String(desc || "load failed").slice(0, 120);
+    logErr("slot.load.failed", { slot: n, code, desc: text, url: String(url || "").slice(0, 200) });
+    // the error page answers the probe like an empty document, so the card has to be told
+    // here; otherwise it says "กำลังโหลด" until the owner guesses to press รีโหลด
+    s.probeGen = (s.probeGen || 0) + 1; // a read that started on the old page must not land on this status
+    s.status = { kind: "error", error: text, code: code, href: String(url || "") };
+    broadcast();
   });
   win.webContents.on("did-finish-load", () => {
     s.probeGen = (s.probeGen || 0) + 1; // ignore reads that started before this navigation
@@ -517,18 +539,30 @@ function createSlot(n, { focus = false, restore = false } = {}) {
 
   win.on("close", () => {
     const b = win.getNormalBounds(); st.x = b.x; st.y = b.y; st.w = b.width; st.h = b.height;
-    if (!quitting) st.open = false;
+    if (!quitting) {
+      st.open = false;
+      // the owner closed a window a sleep still owned: that sleep did not finish, so the slot
+      // must not keep saying "หลับ" with no window behind it
+      if (s.sn || s.sleeping) st.asleep = false;
+    }
     saveState();
     log("slot.window.close", { slot: n, quitting });
   });
   win.on("closed", () => {
+    if (s.sn || s.sleeping) { st.asleep = false; saveState(); } // closed while a sleep was in flight
     slots.delete(n);
     if (!quitting) broadcast();
   });
 
   log("slot.open", { slot: n, mobile, url: GAME_URL, bounds: win.getNormalBounds() });
   win.loadURL(GAME_URL).catch((e) => {
-    if (e && e.code !== "ERR_ABORTED") logErr("slot.load.error", { slot: n, error: String(e && e.message) });
+    if (!e || e.code === "ERR_ABORTED") return;
+    logErr("slot.load.error", { slot: n, error: String(e && e.message) });
+    // nothing loaded and no did-fail-load: still show the error instead of a last "loading"
+    if (slots.get(n) === s && s.status && s.status.kind === "loading") {
+      s.status = { kind: "error", error: String((e && e.message) || e).slice(0, 120), href: GAME_URL };
+      broadcast();
+    }
   });
   broadcast();
   return s;
@@ -566,6 +600,8 @@ function reloadSlot(n) {
   if (!s || !s.win || s.win.isDestroyed()) return;
   log("slot.reload", { slot: n });
   s.status = { kind: "loading" };
+  s.nextAt = 0;      // a probe timeout must not delay the first read of the new page
+  s.probeBackoff = 0;
   s.win.webContents.reload();
   broadcast();
 }
@@ -601,20 +637,39 @@ function sleepSlot(n) {
     }
     // woken or closed while the snapshot was being read: that window is not ours to destroy
     if (s.snAbort) { s.snAbort = false; s.sn = false; return; }
-    if (slots.get(n) !== s || !s.win || s.win.isDestroyed()) { s.sn = false; return; }
+    const gone = () => slots.get(n) !== s || !s.win || s.win.isDestroyed();
+    if (gone() || !st.open) { s.sn = false; return; } // the owner closed the window while we read it
     st.asleep = true;
     st.open = false;
+    s.sleeping = true; // this sleep owns the window until the destroy below; close handlers check it
     saveState();
     log("slot.sleep", { slot: n });
     const backPref = st.restPref;
+    let prefBack = backPref === "on"; // power-save forced "on" and the player's own pref was "on"
     if (backPref && backPref !== "on") {
       try {
         await withTimeout(s.win.webContents.executeJavaScript(
           `(() => { const M = window.NC && NC.Mobile; if (M && M.set) M.set(${JSON.stringify(String(backPref))}); return true; })()`, true), 2500);
-      } catch { /* the next boot restores it from state */ }
+        prefBack = true;
+      } catch { /* the next boot restores it from state (--nc-pref) */ }
     }
-    try { s.win.destroy(); } catch (e) { warn("slot.sleep.destroy.failed", { slot: n, error: String(e && e.message) }); }
-    s.sn = false;
+    if (prefBack && st.restPref) { st.restPref = null; saveState(); } // restored into the partition: no latch
+    // woken or closed while the pref was being put back: never destroy a window taken back
+    if (s.snAbort || gone() || !st.asleep) {
+      s.snAbort = false; s.sleeping = false; s.sn = false;
+      const cur = slots.get(n); // the owner may already have reopened the slot: never mark that one asleep
+      if (!cur || !cur.win || cur.win.isDestroyed()) { st.asleep = false; st.open = false; saveState(); }
+      broadcast();
+      return;
+    }
+    s.sn = false;       // the sleep owns the window from here: a destroy is the intended end
+    s.sleeping = false; // (the closed handler only clears st.asleep when a sleep did not finish)
+    try {
+      s.win.destroy();
+    } catch (e) {
+      warn("slot.sleep.destroy.failed", { slot: n, error: String(e && e.message) });
+      st.asleep = false; st.open = true; saveState(); // still alive: do not claim it is asleep
+    }
     broadcast();
   })();
 }
@@ -632,25 +687,41 @@ function wakeSlot(n) {
 
 async function setMobile(n, on) {
   const st = slotState(n);
-  st.mobile = !!on;
-  saveState();
-  log("slot.mobile", { slot: n, on: !!on });
   const s = slots.get(n);
+  const want = !!on;
   if (s && s.win && !s.win.isDestroyed()) {
+    let live = null;
     try {
       // the game's own switch (js/mobile.js NC.Mobile.set): live, no reload; it also keeps nightcamp.touch.v1
-      const live = await withTimeout(s.win.webContents.executeJavaScript(
+      live = await withTimeout(s.win.webContents.executeJavaScript(
         `(() => {
           const M = window.NC && NC.Mobile;
-          if (M && M.set) { M.set(${on ? '"on"' : '"off"'}); return !!M.on; }
-          try { localStorage.setItem("nightcamp.touch.v1", ${on ? '"on"' : '"off"'}); } catch (e) {}
+          if (M && M.set) { M.set(${want ? '"on"' : '"off"'}); return !!M.on; }
+          try { localStorage.setItem("nightcamp.touch.v1", ${want ? '"on"' : '"off"'}); } catch (e) {}
           return null;
         })()`, false), 4000);
-      log("slot.mobile.live", { slot: n, on: !!on, result: live });
-    } catch (e) { warn("slot.mobile.write.failed", { slot: n, error: String(e && e.message) }); }
-    s.mobile = !!on;
+      log("slot.mobile.live", { slot: n, on: want, result: live });
+    } catch (e) {
+      // the game did not switch: leave the card showing what the game really has
+      warn("slot.mobile.write.failed", { slot: n, error: String(e && e.message) });
+      broadcast();
+      return false;
+    }
+    if (live === false) {
+      warn("slot.mobile.mismatch", { slot: n, on: want });
+      broadcast();
+      return false;
+    }
+    s.mobile = want;
   }
+  st.mobile = want;
+  st.mobileSet = true;
+  st.restPref = null; // the owner's own choice replaces a parked power-save pref
+  if (s) s.restPrevPref = null;
+  saveState();
+  log("slot.mobile", { slot: n, on: want });
   broadcast();
+  return true;
 }
 
 // the game's own "พักจอ" (js/powersave.js NC.PowerSave): a black screen, drawing stops,
@@ -700,7 +771,7 @@ async function setPowerSave(n, on) {
       return { ok: entered, result: entered };
     }
     const r = await withTimeout(wc.executeJavaScript(
-      `(() => { const P = window.NC && NC.PowerSave; if (!P) return "unsupported"; return P.exit(); })()`, true), 4000);
+      `(() => { const P = window.NC && NC.PowerSave; if (!P) return "unsupported"; const was = P.exit(); return { exited: was === true, on: !!P.on }; })()`, true), 4000);
     const backPref = s.restPrevPref || slotState(n).restPref;
     let restored = true;
     if (backPref && backPref !== "on") {
@@ -714,7 +785,8 @@ async function setPowerSave(n, on) {
       slotState(n).restPref = null;
       saveState();
     }
-    const ok = r !== "unsupported" && restored;
+    // the real result: the game left the black screen, not just "the call did not throw"
+    const ok = !!(r && r.exited && !r.on && restored);
     log("slot.psave", { slot: n, on: false, prefBack: backPref || "", restored: restored, result: r });
     broadcast();
     return { ok: ok };
@@ -826,7 +898,7 @@ function maybeDefend(s) {
   const a = h && h.autoSet;
   // a mode the owner picked by hand wins over our temporary switch
   if (st.defendOn && a && a.mode !== "farm") st.defendOn = false;
-  if (!st.defend || !a || s.status.kind !== "game" || a.mode !== "support") return;
+  if (!st.defend || !a || s.status.kind !== "game" || !s.status.online || a.mode !== "support") return;
   if (st.defendBusy) return;
   const party = a.party || [];
   if (!party.length) return;
@@ -987,7 +1059,7 @@ function maybeSafety(s) {
   if (!st.safety) return;
   if (!s.win || s.win.isDestroyed() || s.win.webContents.isDestroyed()) return;
   const h = s.status && s.status.hero;
-  if (!h || s.status.kind !== "game" || h.dead || h.sit) return;
+  if (!h || s.status.kind !== "game" || !s.status.online || h.dead || h.sit) return;
   const now = Date.now();
   if (now - (s.lastDrink || 0) < 2600) return;
   if (now - (s.lastTry || 0) < 1800) return;
@@ -1059,10 +1131,18 @@ async function setSellCfg(n, p) {
         for (const k in P) if (k !== "gearBy") C.sell[k] = P[k];
         if (P.gearBy) C.sell.gearBy = Object.assign({}, C.sell.gearBy, P.gearBy);
         AP.put(C);
-        return { on: !!C.sell.on, at: C.sell.at };
+        // the game re-derives matAuto from matPrice/mats: return what it kept, not what we asked
+        const A = AP.cfg ? AP.cfg() : null;
+        return { on: !!C.sell.on, at: C.sell.at, matAuto: A && A.sell ? !!A.sell.matAuto : null };
       })()`, true), 5000);
     log("slot.sellcfg", { slot: n, patch: patch, result: r });
-    return !!(r && typeof r === "object");
+    if (!r || typeof r !== "object") return false;
+    // a tick the game drops (matPrice > 0) must not close the form as "saved"
+    if (patch.matAuto != null && r.matAuto != null && r.matAuto !== patch.matAuto) {
+      warn("slot.sellcfg.matAuto", { slot: n, asked: patch.matAuto, kept: r.matAuto });
+      return false;
+    }
+    return true;
   } catch (e) { warn("slot.sellcfg.failed", { slot: n, error: String(e && e.message) }); return false; }
 }
 
@@ -1228,6 +1308,17 @@ function createManager() {
       sandbox: false,
       spellcheck: false,
     },
+  });
+  // the manager window must never navigate away or open a popup: its preload can decrypt the
+  // saved password (nc:creds/get), so a remote document that inherited window.nc would get it
+  managerWin.webContents.setWindowOpenHandler(({ url }) => {
+    if (/^https?:/i.test(url)) { shell.openExternal(url); log("link.external", { from: "manager", url: String(url).slice(0, 200) }); }
+    return { action: "deny" };
+  });
+  managerWin.webContents.on("will-navigate", (e, url) => {
+    e.preventDefault();
+    if (/^https?:/i.test(url)) { shell.openExternal(url); log("link.external", { from: "manager", url: String(url).slice(0, 200) }); }
+    else log("manager.nav.denied", { url: String(url || "").slice(0, 200) });
   });
   managerWin.loadFile(path.join(__dirname, "manager", "index.html"));
   managerWin.once("ready-to-show", () => {
