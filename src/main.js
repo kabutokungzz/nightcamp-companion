@@ -25,6 +25,7 @@ const PROBE_TIMEOUT_MS = 12000; // a slow machine answers late; the card must no
 
 let managerWin = null;
 let quitting = false;
+let quitLogged = false;
 let saveTimer = null;
 let pollTimer = null;
 
@@ -205,7 +206,7 @@ const PROBE_JS = `(() => {
             buy: S ? !!S.buy : false, red: S ? (S.red | 0) : 0, blue: S ? (S.blue | 0) : 0, atCamp: S ? !!S.atCamp : false,
             mode: A.mode === "support" ? "support" : "farm", supFight: !!A.supFight, supLock: A.supLock || "",
             supportJob: !!(NC.AutoSupport && NC.AutoSupport.supportJob ? NC.AutoSupport.supportJob(p.job) : (NC.isSupportJob && NC.isSupportJob(p.job))),
-            hasPack: !!(NC.AutoPremium && NC.AutoPremium.has && NC.AutoPremium.has()),
+            hasPack: !!(NC.AutoPremium && NC.AutoPremium.days ? NC.AutoPremium.days() > 0 : (NC.AutoPremium && NC.AutoPremium.has && NC.AutoPremium.has())),
             party: party,
             sell: S ? {
               on: !!S.on, at: S.at, atCamp: !!S.atCamp, fix: !!S.fix, fixAt: S.fixAt, keepLuck: !!S.keepLuck,
@@ -303,6 +304,7 @@ async function probeSlot(s) {
     if (s.status.kind !== "loading" && s.status.kind !== "error") setStatus(s, { kind: "loading" });
     return;
   }
+  const gen = s.probeGen || 0;
   s.probing = true;
   const t0 = Date.now();
   let tid = null;
@@ -311,18 +313,21 @@ async function probeSlot(s) {
       wc.executeJavaScript(PROBE_JS, false),
       new Promise((_, reject) => { tid = setTimeout(() => reject(new Error("probe timeout")), PROBE_TIMEOUT_MS); }),
     ]);
+    if ((s.probeGen || 0) !== gen) return; // the page navigated while this read was in flight
     setStatus(s, deriveStatus(r));
     maybeSafety(s);
+    s.probeBackoff = 0;
     // a slow answer slows the polling of that screen only; a fast one keeps the 2 s tick
     s.nextAt = Date.now() - t0 > 1500 ? Date.now() + 6000 : 0;
   } catch (e) {
     if (String(e && e.message) === "probe timeout") {
-      // the screen is busy, not broken: keep the last known status and try again later
+      // the screen is busy, not broken: keep the last known status and back off further each time
+      s.probeBackoff = Math.min((s.probeBackoff || 4000) * 2, 30000);
       if (!s.lastTimeout || Date.now() - s.lastTimeout > 60000) {
-        warn("slot.probe.timeout", { slot: s.n, waited: PROBE_TIMEOUT_MS });
+        warn("slot.probe.timeout", { slot: s.n, waited: PROBE_TIMEOUT_MS, backoff: s.probeBackoff });
         s.lastTimeout = Date.now();
       }
-      s.nextAt = Date.now() + 8000;
+      s.nextAt = Date.now() + s.probeBackoff;
     } else if (s.status.kind !== "loading" && s.status.kind !== "error") {
       setStatus(s, { kind: "loading" });
     }
@@ -377,11 +382,9 @@ function setStatus(s, next) {
     } else {
       log("slot.status", { slot: s.n, kind: next.kind, account: next.account, online: next.online });
     }
-    broadcast();
-  } else {
-    // value-only updates (HP/SP/EXP) reach the manager without a log line
-    broadcastLight();
   }
+  // the values (HP/SP/EXP, RAM) reach the manager every tick; the log line above only on a change
+  broadcast();
 }
 
 // ---------------------------------------------------------------- windows
@@ -484,8 +487,9 @@ function createSlot(n, { focus = false, restore = false } = {}) {
     if (main && code !== -3) logErr("slot.load.failed", { slot: n, code, desc: String(desc || "").slice(0, 120), url: String(url || "").slice(0, 200) });
   });
   win.webContents.on("did-finish-load", () => {
-    s.probing = false;
+    s.probeGen = (s.probeGen || 0) + 1; // ignore reads that started before this navigation
     s.nextAt = 0;
+    s.probeBackoff = 0;
     log("slot.loaded", { slot: n, url: String(win.webContents.getURL()).slice(0, 200) });
   });
 
@@ -920,6 +924,7 @@ function maybeSafety(s) {
   const now = Date.now();
   if (now - (s.lastDrink || 0) < 2600) return;
   if (now - (s.lastTry || 0) < 1800) return;
+  if (s.safetyBusy) return;
   const red = h.potTotal ? h.potTotal.red | 0 : 0;
   const blue = h.potTotal ? h.potTotal.blue | 0 : 0;
   let color = "";
@@ -927,6 +932,7 @@ function maybeSafety(s) {
   else if (h.spPct <= 20 && blue > 0) color = "blue";
   if (!color) return;
   s.lastTry = now;
+  s.safetyBusy = true;
   withTimeout(s.win.webContents.executeJavaScript(
     `(() => {
       const NC = window.NC;
@@ -939,7 +945,8 @@ function maybeSafety(s) {
         log("slot.safety.drink", { slot: s.n, color: color, hp: h.hpPct, sp: h.spPct });
       }
     })
-    .catch(() => { /* the next probe tries again */ });
+    .catch(() => { /* the next probe tries again */ })
+    .finally(() => { s.safetyBusy = false; });
 }
 
 // the AUTO sell round's settings (weight line, repair, potion refill, what gear may go)
@@ -950,10 +957,16 @@ async function setSellCfg(n, p) {
   if (!s || !s.win || s.win.isDestroyed() || !p || typeof p !== "object") return;
   const patch = {};
   if (typeof p.on === "boolean") patch.on = p.on;
-  if (Number.isFinite(p.at)) patch.at = Math.max(40, Math.min(90, Math.round(p.at / 5) * 5)) / 100;
+  if (Number.isFinite(p.at)) {
+    const atPct = p.at > 0 && p.at <= 1 ? p.at * 100 : p.at; // the panel sends a fraction, the old form a percent
+    patch.at = Math.max(40, Math.min(90, Math.round(atPct / 5) * 5)) / 100;
+  }
   if (typeof p.atCamp === "boolean") patch.atCamp = p.atCamp;
   if (typeof p.fix === "boolean") patch.fix = p.fix;
-  if (Number.isFinite(p.fixAt) && [10, 20, 30, 50].includes(Math.round(p.fixAt))) patch.fixAt = Math.round(p.fixAt) / 100;
+  if (Number.isFinite(p.fixAt)) {
+    const fp = p.fixAt > 0 && p.fixAt <= 1 ? p.fixAt * 100 : p.fixAt;
+    if ([10, 20, 30, 50].includes(Math.round(fp))) patch.fixAt = Math.round(fp) / 100;
+  }
   if (typeof p.keepLuck === "boolean") patch.keepLuck = p.keepLuck;
   if (typeof p.matAuto === "boolean") patch.matAuto = p.matAuto;
   if ([0, 5, 10, 20, 50, 100, 200, 500, 1000].includes(p.matPrice)) patch.matPrice = p.matPrice;
@@ -982,7 +995,7 @@ async function setSellCfg(n, p) {
         return { on: !!C.sell.on, at: C.sell.at };
       })()`, true), 5000);
     log("slot.sellcfg", { slot: n, patch: patch, result: r });
-    return !!(r && r !== "unsupported");
+    return !!(r && typeof r === "object");
   } catch (e) { warn("slot.sellcfg.failed", { slot: n, error: String(e && e.message) }); return false; }
 }
 
@@ -999,9 +1012,11 @@ function memOfPid(pid) {
 async function trimSlot(n) {
   const s = slots.get(n);
   if (!s || !s.win || s.win.isDestroyed()) return false;
+  if (s.trimBusy) return false;
+  s.trimBusy = true;
   let pid = 0;
   try { pid = s.win.webContents.getOSProcessId(); } catch { pid = 0; }
-  if (!pid) return false;
+  if (!pid) { s.trimBusy = false; return false; }
   const before = memOfPid(pid);
   const script = `Add-Type -Name W -Namespace N -MemberDefinition '[DllImport("psapi.dll")] public static extern bool EmptyWorkingSet(IntPtr h);'; $p = Get-Process -Id ${pid} -ErrorAction SilentlyContinue; if ($p) { [void][N.W]::EmptyWorkingSet($p.Handle) }`;
   try {
@@ -1013,10 +1028,12 @@ async function trimSlot(n) {
     ));
   } catch (e) {
     warn("slot.trim.failed", { slot: n, error: String(e && e.message) });
+    s.trimBusy = false;
     return false;
   }
   const after = memOfPid(pid);
   log("slot.trim", { slot: n, before: before, after: after });
+  s.trimBusy = false;
   broadcast();
   return true;
 }
@@ -1121,9 +1138,6 @@ function fixture(list) {
 }
 
 function broadcast() {
-  if (managerWin && !managerWin.isDestroyed()) managerWin.webContents.send("nc:update", snapshot());
-}
-function broadcastLight() {
   if (managerWin && !managerWin.isDestroyed()) managerWin.webContents.send("nc:update", snapshot());
 }
 
@@ -1279,8 +1293,9 @@ if (!gotLock) {
 
   app.on("window-all-closed", () => { /* the manager owns the app; its close quits */ });
   app.on("before-quit", () => {
-    if (quitting && !pollTimer) return;
     quitting = true;
+    if (quitLogged) return;
+    quitLogged = true;
     clearInterval(pollTimer);
     pollTimer = null;
     for (let n = 1; n <= MAX_SLOTS; n++) slotState(n).open = !!(slots.get(n) && slots.get(n).win && !slots.get(n).win.isDestroyed());

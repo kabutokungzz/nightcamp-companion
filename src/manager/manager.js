@@ -125,6 +125,9 @@ function followHTML(a) {
 }
 
 function autoFormHTML(a) {
+  if (window.NCAutoPanel && window.NCAutoSpec) {
+    try { return window.NCAutoPanel.render(window.NCAutoSpec, a || {}); } catch (e) { /* fall through to the built-in form */ }
+  }
   const f = a && a.farm;
   if (!f) return `<p class="hint">อ่านค่าตั้ง AUTO ไม่ครบ (ต้องอยู่ในเกม)</p>`;
   const st = a.stop || { on: false, mode: "after", hours: 2, at: 360, end: "camp" };
@@ -371,7 +374,7 @@ function bodyHTML(slot) {
       <div class="kv"><span>บัญชี</span><b>${esc(st.account || "—")}</b></div>
       <div class="kv"><span>แผนที่</span><b>${esc(st.map || "—")}</b></div>
       <div class="rowline"><span class="hud-label">ภาพ</span><div class="seg">${segHTML(st.gfx)}</div><span class="spacer"></span><button class="btn tiny ghost" data-act="creds" title="จำ/ดูบัญชีของช่องนี้">บัญชี…</button><button class="btn tiny ghost" data-act="logout" title="ออกจากระบบของช่องนี้ เพื่อสลับบัญชี">ลืมบัญชี</button></div>
-      <div class="rowline"><span class="hud-label">AUTO</span><span class="note">${esc(autoSummary(hero.autoSet))}</span><span class="spacer"></span><button class="btn tiny ${hero.auto ? "on" : ""}" data-act="auto" title="เปิด/ปิดออโต้ฟาร์ม (เหมือนกด Z)">AUTO: ${hero.auto ? "เปิด" : "ปิด"}</button><button class="btn tiny ${slot.safety ? "on" : ""}" data-act="safety" title="HP ≤40% หรือ SP ≤20% ให้ดื่มยาให้เอง (ตัวซัพเดินตามแล้วไม่ดื่มยา)">ยา: ${slot.safety ? "เปิด" : "ปิด"}</button><button class="btn tiny ghost" data-act="autocfg" title="ตั้งค่า AUTO ทั้งชุดจากหน้านี้ (ฟาร์ม/ยา/หยุด/ซัพ)">AUTO…</button><button class="btn tiny ghost" data-act="sell" title="ตั้งค่าขายของ/ซื้อยา/ซ่อม จากหน้านี้">ขาย/ซื้อ</button><button class="btn tiny ghost" data-act="autoset" title="เปิดหน้าตั้งค่า AUTO ของเกม: ซ่อมที่เมือง ขายของ เติมยา">ในเกม</button></div>
+      <div class="rowline"><span class="hud-label">AUTO</span><span class="note">${esc(autoSummary(hero.autoSet))}</span><span class="spacer"></span><button class="btn tiny ${hero.auto ? "on" : ""}" data-act="auto" data-on="${hero.auto ? 1 : 0}" title="เปิด/ปิดออโต้ฟาร์ม (เหมือนกด Z)">AUTO: ${hero.auto ? "เปิด" : "ปิด"}</button><button class="btn tiny ${slot.safety ? "on" : ""}" data-act="safety" data-on="${slot.safety ? 1 : 0}" title="HP ≤40% หรือ SP ≤20% ให้ดื่มยาให้เอง (ตัวซัพเดินตามแล้วไม่ดื่มยา)">ยา: ${slot.safety ? "เปิด" : "ปิด"}</button><button class="btn tiny ghost" data-act="autocfg" title="ตั้งค่า AUTO ทั้งชุดจากหน้านี้ (ฟาร์ม/ยา/หยุด/ซัพ)">AUTO…</button><button class="btn tiny ghost" data-act="sell" title="ตั้งค่าขายของ/ซื้อยา/ซ่อม จากหน้านี้">ขาย/ซื้อ</button><button class="btn tiny ghost" data-act="autoset" title="เปิดหน้าตั้งค่า AUTO ของเกม: ซ่อมที่เมือง ขายของ เติมยา">ในเกม</button></div>
       ${hero.autoSet ? `<div class="rowline"><span class="hud-label">โหมด</span>${autoModeHTML(hero.autoSet)}<span class="spacer"></span>${followHTML(hero.autoSet)}</div>` : ""}
       <div class="bars">
         ${bar("hp", hero.hpPct, `${fmt(hero.hp)} / ${fmt(hero.maxHp)}`)}
@@ -407,7 +410,7 @@ function cardHTML(slot) {
     footer = `<button class="btn primary grow" data-act="open">เปิดช่อง ${slot.n}</button>`;
   } else {
     footer = `<button class="btn grow" data-act="focus">โฟกัส</button>
-      <button class="btn ${psave ? "primary" : ""}" data-act="psave" title="${esc(psaveTitle)}" ${(canPsave || psave) ? "" : "disabled"}>${psave ? "ปลุก" : "พักจอ"}</button>
+      <button class="btn ${psave ? "primary" : ""}" data-act="psave" data-on="${psave ? 1 : 0}" title="${esc(psaveTitle)}" ${(canPsave || psave) ? "" : "disabled"}>${psave ? "ปลุก" : "พักจอ"}</button>
       <button class="btn" data-act="sleep" title="หลับ: ปิดหน้าจอทิ้ง คืนแรม ตัวละครออกจากเกม · ปลุกแล้วเกมต่อบัญชีเดิมให้">หลับ</button>
       <button class="btn" data-act="reload">รีโหลด</button>
       <button class="btn danger" data-act="close">ปิด</button>`;
@@ -420,7 +423,7 @@ function cardHTML(slot) {
       ${asleep ? `<span class="badge">ไม่กินแรม</span>` : ""}
       ${parked}
       <span class="spacer"></span>
-      <button class="btn ghost ${slot.mobile ? "on" : ""}" data-act="mobile" ${asleep ? "disabled" : ""} title="สลับ HUD มือถือของเกม (ตั้งค่าเดียวกับ ESC > ตั้งค่า > ปุ่มแบบมือถือ)">มือถือ: ${slot.mobile ? "เปิด" : "ปิด"}</button>
+      <button class="btn ghost ${slot.mobile ? "on" : ""}" data-act="mobile" data-on="${slot.mobile ? 1 : 0}" ${asleep ? "disabled" : ""} title="สลับ HUD มือถือของเกม (ตั้งค่าเดียวกับ ESC > ตั้งค่า > ปุ่มแบบมือถือ)">มือถือ: ${slot.mobile ? "เปิด" : "ปิด"}</button>
     </header>
     <div class="body">${bodyHTML(slot)}</div>
     <footer>${footer}</footer>
@@ -504,15 +507,15 @@ document.addEventListener("click", (e) => {
   else if (act === "focus") apply(nc.focus(n));
   else if (act === "sleep") apply(nc.sleep(n));
   else if (act === "wake") apply(nc.wake(n));
-  else if (act === "psave") apply(nc.psave(n, card.querySelector('[data-act="psave"]').textContent.includes("พักจอ")));
+  else if (act === "psave") apply(nc.psave(n, btn.dataset.on !== "1"));
   else if (act === "gfx") apply(nc.gfx(n, btn.dataset.mode));
   else if (act === "autoset") apply(nc.autoset(n));
   else if (act === "sell") openSell(n);
   else if (act === "autocfg") openAuto(n);
   else if (act === "trim") apply(nc.trim(n));
   else if (act === "creds") openCreds(n);
-  else if (act === "auto") apply(nc.auto(n, !btn.textContent.includes("เปิด")));
-  else if (act === "safety") apply(nc.safety(n, !btn.textContent.includes("เปิด")));
+  else if (act === "auto") apply(nc.auto(n, btn.dataset.on !== "1"));
+  else if (act === "safety") apply(nc.safety(n, btn.dataset.on !== "1"));
   else if (act === "automode") {
     const m = btn.dataset.mode;
     apply(nc.autocfg(n, m === "farm" ? { mode: "farm" } : { mode: "support", supFight: m === "sf" }));
@@ -520,7 +523,7 @@ document.addEventListener("click", (e) => {
   else if (act === "logout") { if (confirm("ลืมบัญชีของช่องนี้? ต้องล็อกอินใหม่เพื่อเปลี่ยนบัญชี")) apply(nc.logout(n)); }
   else if (act === "reload") apply(nc.reload(n));
   else if (act === "close") apply(nc.close(n));
-  else if (act === "mobile") apply(nc.mobile(n, !(card.querySelector('[data-act="mobile"]').textContent.includes("เปิด"))));
+  else if (act === "mobile") apply(nc.mobile(n, btn.dataset.on !== "1"));
 });
 
 $("#open-all").addEventListener("click", async () => {
@@ -590,35 +593,26 @@ $("#auto-cancel").addEventListener("click", closeAuto);
 $("#auto-save").addEventListener("click", async () => {
   if (!autoSlot) return;
   const n = autoSlot;
-  const g = (id) => $("#" + id);
-  if (!g("af-boss")) { closeAuto(); return; }
-  const t = String(g("af-stop-at").value || "00:00").split(":");
-  const at = Math.max(0, Math.min(1425, (Number(t[0]) || 0) * 60 + (Number(t[1]) || 0)));
-  const patch = {
-    farm: {
-      boss: g("af-boss").checked, loot: g("af-loot").checked, rest: g("af-rest").checked, flee: g("af-flee").checked,
-      retaliate: g("af-retaliate").checked, share: g("af-share").checked, group: g("af-group").checked,
-      skills: g("af-skills").checked, skillOnly: g("af-skillonly").checked, rise: g("af-rise").checked,
-      range: g("af-range").value, radius: Number(g("af-radius").value), lootWhen: g("af-lootwhen").value,
-      hpPot: Number(g("af-hp").value) / 100, spPot: Number(g("af-sp").value) / 100,
-    },
-    stop: {
-      on: g("af-stop-on").checked, mode: g("af-stop-mode").value,
-      hours: Number(g("af-stop-hours").value), at: at, end: g("af-stop-end").value,
-    },
-    hop: { on: g("af-hop-on").checked, n: Number(g("af-hop-n").value) },
-    low: { on: g("af-low-on").checked, at: Number(g("af-low-at").value) / 100 },
-    fall: { again: Number(g("af-fall").value) },
-    tix: { exp: g("af-tix-exp").checked, job: g("af-tix-job").checked, drop: g("af-tix-drop").checked },
-    sup: {
-      dist: g("af-supdist").value, heal: Number(g("af-supheal").value) / 100,
-      warp: g("af-supwarp").checked, pay: g("af-suppay").checked,
-    },
-  };
-  const res = await window.nc.autocfg(n, patch);
-  if (autoSlot !== n || $("#auto-modal").hidden) return;
-  if (res && res.state) { S = res.state; render(); }
-  if (res && res.ok) { $("#auto-note").textContent = "ชุดเดียวกับหน้าตั้งค่า AUTO ของเกม"; closeAuto(); }
+  if (!window.NCAutoPanel || !$("#auto-body").querySelector("[data-path]")) { closeAuto(); return; }
+  const patch = window.NCAutoPanel.read($("#auto-body"));
+  const sell = patch.sell;
+  delete patch.sell;
+  let state = null;
+  let ok = true;
+  if (sell) {
+    const r = await window.nc.sellcfg(n, sell);
+    if (autoSlot !== n || $("#auto-modal").hidden) return;
+    ok = ok && !!(r && r.ok);
+    if (r && r.state) state = r.state;
+  }
+  if (Object.keys(patch).length) {
+    const r = await window.nc.autocfg(n, patch);
+    if (autoSlot !== n || $("#auto-modal").hidden) return;
+    ok = ok && !!(r && r.ok);
+    if (r && r.state) state = r.state;
+  }
+  if (state) { S = state; render(); }
+  if (ok) { $("#auto-note").textContent = "ชุดเดียวกับหน้าตั้งค่า AUTO ของเกม"; closeAuto(); }
   else $("#auto-note").textContent = "บันทึกไม่สำเร็จ — ช่องปิดหรือยังไม่พร้อม";
 });
 $("#auto-modal").addEventListener("click", (e) => {
