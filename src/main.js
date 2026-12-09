@@ -42,6 +42,7 @@ const logDir = path.join(userData, "logs");
 const sleepDir = path.join(userData, "sleep");
 const stateFile = path.join(userData, "state.json");
 const credsFile = path.join(userData, "creds.json");
+const statsFile = path.join(userData, "stats.json");
 try { fs.mkdirSync(sleepDir, { recursive: true }); } catch { /* ignore */ }
 
 // slot -> { user, pass (DPAPI base64) }; the password never leaves this machine and is
@@ -56,6 +57,93 @@ function loadCreds() {
 }
 function saveCreds() {
   try { fs.writeFileSync(credsFile, JSON.stringify(credsCache)); } catch { /* ignore */ }
+}
+
+// ---------------------------------------------------------------- stats (a day a hero)
+// coins: what the HUD's coin line gained / lost (sales, repairs and potions move it too);
+// xp: percent of the level gained / lost (a death takes some); deaths: dead transitions;
+// seconds: time spent in the world. Kept per account+hero, one record a day, for the graphs.
+let stats = {};
+let statsTimer = null;
+function localDay(d) {
+  const x = d || new Date();
+  return x.getFullYear() + "-" + String(x.getMonth() + 1).padStart(2, "0") + "-" + String(x.getDate()).padStart(2, "0");
+}
+function loadStats() {
+  try { stats = JSON.parse(fs.readFileSync(statsFile, "utf8")) || {}; } catch { stats = {}; }
+}
+function saveStatsSoon() {
+  if (statsTimer) return; // throttle, never reset: the probe runs every 2 s
+  statsTimer = setTimeout(() => {
+    statsTimer = null;
+    try { fs.writeFileSync(statsFile, JSON.stringify(stats)); } catch { /* ignore */ }
+  }, 8000);
+}
+function flushStats() {
+  clearTimeout(statsTimer);
+  try { fs.writeFileSync(statsFile, JSON.stringify(stats)); } catch { /* ignore */ }
+}
+function statsKey(account, hero) {
+  return (account || "?") + "|" + (hero || "?");
+}
+function statsDay(rec, key) {
+  const day = rec.days[key] || (rec.days[key] = { coinsGain: 0, coinsSpend: 0, xpGain: 0, xpLost: 0, deaths: 0, seconds: 0, levels: 0 });
+  return day;
+}
+function trackStats(s, st) {
+  const h = st && st.hero;
+  if (!h || st.kind !== "game") {
+    // a relogin starts a fresh baseline; anything else would read as a giant delta
+    if (s.lastKind && s.lastKind === "game" && st.kind !== "game") {
+      s.lastCoins = undefined; s.lastXpPct = undefined; s.lastLv = undefined; s.lastDead = undefined; s.lastAt = undefined;
+    }
+    s.lastKind = st.kind;
+    return;
+  }
+  const key = statsKey(st.account, h.name);
+  let rec = stats[key];
+  if (!rec) rec = stats[key] = { account: st.account || "", name: h.name || "", days: {} };
+  const day = statsDay(rec, localDay());
+  const now = Date.now();
+  const coins = Number(h.coinsNum);
+  if (Number.isFinite(coins) && Number.isFinite(s.lastCoins)) {
+    const d = coins - s.lastCoins;
+    if (d > 0) day.coinsGain += d;
+    else if (d < 0) day.coinsSpend += -d;
+  }
+  s.lastCoins = Number.isFinite(coins) ? coins : s.lastCoins;
+  if (typeof h.xpPct === "number") {
+    if (Number.isFinite(s.lastXpPct) && s.lastLv === h.lv) {
+      const d = h.xpPct - s.lastXpPct;
+      if (d > 0) day.xpGain += d;
+      else if (d < 0) day.xpLost += -d;
+    } else if (Number.isFinite(s.lastLv) && h.lv > s.lastLv) {
+      day.levels += h.lv - s.lastLv;
+      day.xpGain += Math.max(0, 100 - (s.lastXpPct || 0)) + h.xpPct;
+    }
+    s.lastXpPct = h.xpPct;
+    s.lastLv = h.lv;
+  }
+  if (h.dead && !s.lastDead) day.deaths += 1;
+  s.lastDead = !!h.dead;
+  if (s.lastAt) day.seconds += Math.min(10, Math.max(0, (now - s.lastAt) / 1000));
+  s.lastAt = now;
+  s.lastKind = st.kind;
+  saveStatsSoon();
+}
+
+function statsSeries(key, days) {
+  const n = Math.max(1, Math.min(120, Number(days) | 0 || 7));
+  const rec = stats[key] || null;
+  const out = [];
+  const today = new Date();
+  for (let i = n - 1; i >= 0; i--) {
+    const d = new Date(today.getFullYear(), today.getMonth(), today.getDate() - i);
+    const k = localDay(d);
+    const v = (rec && rec.days && rec.days[k]) || { coinsGain: 0, coinsSpend: 0, xpGain: 0, xpLost: 0, deaths: 0, seconds: 0, levels: 0 };
+    out.push({ date: k, coinsGain: Math.round(v.coinsGain), coinsSpend: Math.round(v.coinsSpend), xpGain: Math.round(v.xpGain * 10) / 10, xpLost: Math.round(v.xpLost * 10) / 10, deaths: v.deaths | 0, seconds: Math.round(v.seconds), levels: v.levels | 0 });
+  }
+  return { key: key, name: (rec && rec.name) || "", account: (rec && rec.account) || "", days: out };
 }
 
 const DAY = () => new Date().toISOString().slice(0, 10);
@@ -255,6 +343,7 @@ const PROBE_JS = `(() => {
         hpPct: Math.round(h.hpPct * 10) / 10, spPct: Math.round(h.spPct * 10) / 10,
         xpPct: Math.round(h.xpPct * 10) / 10, xpText: h.xpText,
         jxpText: h.jxpText, coins: h.coins,
+        coinsNum: Number(p.coins) || 0,
         auto: !!(NC.Auto && NC.Auto.on),
         dead: !!(p.dead > 0),
         sit: !!p.sit,
@@ -372,6 +461,7 @@ function setStatus(s, next) {
     || prev.gfx !== next.gfx
     || prevAuto !== nextAuto;
   s.status = next;
+  try { trackStats(s, next); } catch { /* a stat line must never stop the probe */ }
   // event lines worth analysing later: deaths, AUTO, maps, low HP, worn gear, empty bottles
   try {
     const ph = prev.hero, nh = next.hero;
@@ -1388,6 +1478,7 @@ if (!gotLock) {
     Menu.setApplicationMenu(null);
     loadState();
     loadCreds();
+    loadStats();
     log("app.start", { version: app.getVersion(), gameUrl: GAME_URL, maxSlots: MAX_SLOTS, logDir, electron: process.versions.electron });
 
     ipcMain.handle("nc:state", () => snapshot());
@@ -1456,6 +1547,13 @@ if (!gotLock) {
       broadcast();
       return { ok: true, state: snapshot() };
     });
+    ipcMain.handle("nc:stats", (_e, key, days) => statsSeries(String(key || ""), days));
+    ipcMain.handle("nc:stats/list", () => Object.keys(stats).map((k) => ({
+      key: k,
+      name: (stats[k] && stats[k].name) || "",
+      account: (stats[k] && stats[k].account) || "",
+      days: Object.keys((stats[k] && stats[k].days) || {}).length
+    })));
     ipcMain.handle("nc:logs", () => { try { fs.mkdirSync(logDir, { recursive: true }); } catch { /* ignore */ } shell.openPath(logDir); return true; });
     ipcMain.handle("nc:logging", (_e, on) => { setLogging(!!on); return snapshot(); });
     ipcMain.handle("nc:quit", () => { quitting = true; app.quit(); return true; });
@@ -1483,6 +1581,7 @@ if (!gotLock) {
     pollTimer = null;
     for (let n = 1; n <= MAX_SLOTS; n++) slotState(n).open = !!(slots.get(n) && slots.get(n).win && !slots.get(n).win.isDestroyed());
     flushState();
+    flushStats();
     log("app.quit", {});
   });
 }

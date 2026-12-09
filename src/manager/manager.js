@@ -102,7 +102,7 @@ function sellFormHTML(a) {
 }
 
 function syncModal() {
-  const any = !$("#sell-modal").hidden || !$("#auto-modal").hidden || !$("#creds-modal").hidden;
+  const any = !$("#sell-modal").hidden || !$("#auto-modal").hidden || !$("#creds-modal").hidden || !$("#stats-modal").hidden;
   for (const el of [document.querySelector(".top"), $("#slots")]) if (el) el.inert = any;
 }
 
@@ -246,6 +246,92 @@ async function openCreds(n) {
 function closeCreds() {
   credsSlot = 0;
   $("#creds-modal").hidden = true;
+  syncModal();
+}
+
+let statsDays = 7;
+let statsKey = "";
+
+function statCard(label, value, tone) {
+  return `<div class="stat-card"><b class="${tone || ""}">${esc(String(value))}</b><span>${esc(label)}</span></div>`;
+}
+
+function chartSVG(days) {
+  if (!days.length) return `<p class="hint">ยังไม่มีข้อมูล</p>`;
+  const W = 620, H = 200, P = 26, B = 26;
+  const maxCoins = Math.max(1, ...days.map((d) => d.coinsGain));
+  const maxDeaths = Math.max(1, ...days.map((d) => d.deaths));
+  const n = days.length;
+  const step = (W - P * 2) / n;
+  const bars = days.map((d, i) => {
+    const h = (d.coinsGain / maxCoins) * (H - P - B);
+    const x = P + i * step + step * 0.15;
+    const w = Math.max(1.5, step * 0.7);
+    return `<rect x="${x.toFixed(1)}" y="${(H - B - h).toFixed(1)}" width="${w.toFixed(1)}" height="${h.toFixed(1)}" rx="3" fill="url(#g)"></rect>`;
+  }).join("");
+  const dots = days.map((d, i) => d.deaths
+    ? `<circle cx="${(P + i * step + step / 2).toFixed(1)}" cy="${(H - B - (d.deaths / maxDeaths) * (H - P - B) * 0.9).toFixed(1)}" r="3.5" fill="#f87171"></circle>`
+    : "").join("");
+  const grid = [0.25, 0.5, 0.75, 1].map((f) => `<line x1="${P}" x2="${W - P}" y1="${(H - B - (H - P - B) * f).toFixed(1)}" y2="${(H - B - (H - P - B) * f).toFixed(1)}" stroke="#2e2a4d" stroke-dasharray="3 4"></line>`).join("");
+  const labels = days.map((d, i) => (n <= 7 || i === 0 || i === n - 1)
+    ? `<text x="${(P + i * step + step / 2).toFixed(1)}" y="${H - 8}" text-anchor="middle" fill="#9b95b8" font-size="9">${esc(d.date.slice(5).replace("-", "/"))}</text>`
+    : "").join("");
+  return `<svg viewBox="0 0 ${W} ${H}" role="img">
+    <defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fbbf24" stop-opacity=".95"/><stop offset="1" stop-color="#b45309" stop-opacity=".55"/></linearGradient></defs>
+    <text x="${P}" y="14" fill="#9b95b8" font-size="10">เงินที่ฟาร์มได้ · สูงสุด ${esc(fmt(maxCoins))}</text>
+    <text x="${W - P}" y="14" text-anchor="end" fill="#9b95b8" font-size="10">ตาย (จุดแดง)</text>
+    ${grid}${bars}${dots}${labels}</svg>`;
+}
+
+async function renderStats() {
+  const sum = $("#stats-sum"), chart = $("#stats-chart"), note = $("#stats-note");
+  if (!statsKey) {
+    sum.innerHTML = "";
+    chart.innerHTML = "";
+    note.textContent = "ยังไม่มีข้อมูล — เปิดช่องเล่นสักพักก่อน";
+    return;
+  }
+  const data = await window.nc.stats(statsKey, statsDays);
+  const days = (data && data.days) || [];
+  const t = days.reduce((a, d) => ({
+    coins: a.coins + d.coinsGain, spend: a.spend + d.coinsSpend, deaths: a.deaths + d.deaths,
+    xp: a.xp + d.xpGain, xpLost: a.xpLost + d.xpLost, sec: a.sec + d.seconds, lv: a.lv + d.levels
+  }), { coins: 0, spend: 0, deaths: 0, xp: 0, xpLost: 0, sec: 0, lv: 0 });
+  sum.innerHTML = [
+    statCard("เงินที่ฟาร์มได้", fmt(t.coins), "good"),
+    statCard("ใช้จ่าย (ขาย/ซ่อม/ยา)", fmt(t.spend), ""),
+    statCard("ตาย", t.deaths, t.deaths ? "bad" : ""),
+    statCard("EXP ที่ได้", t.xp.toFixed(1) + "%", "good"),
+    statCard("EXP ที่เสีย", t.xpLost.toFixed(1) + "%", t.xpLost ? "bad" : ""),
+    statCard("เวลาฟาร์ม", (t.sec / 3600).toFixed(1) + " ชม.", ""),
+    statCard("เลเวลอัป", t.lv, t.lv ? "good" : ""),
+  ].join("");
+  chart.innerHTML = chartSVG(days);
+  note.textContent = data && data.name ? `${data.name} · ${data.account}` : "";
+}
+
+async function openStats() {
+  closeSell();
+  closeAuto();
+  closeCreds();
+  const list = await window.nc.statsList();
+  const sel = $("#stats-hero");
+  sel.innerHTML = list.length
+    ? list.map((x) => `<option value="${esc(x.key)}">${esc(x.name || x.account || x.key)}</option>`).join("")
+    : `<option value="">— ยังไม่มีข้อมูล —</option>`;
+  const cur = S && S.slots.find((x) => x.status && x.status.hero);
+  if (cur) {
+    const key = `${(cur.status.account || "?")}|${(cur.status.hero.name || "?")}`;
+    if (list.some((x) => x.key === key)) sel.value = key;
+  }
+  statsKey = sel.value || "";
+  $("#stats-modal").hidden = false;
+  syncModal();
+  await renderStats();
+}
+
+function closeStats() {
+  $("#stats-modal").hidden = true;
   syncModal();
 }
 
@@ -667,6 +753,24 @@ $("#auto-modal").addEventListener("click", (e) => {
   if (e.target.id === "auto-modal") closeAuto();
 });
 
+$("#stats").addEventListener("click", openStats);
+$("#stats-close").addEventListener("click", closeStats);
+$("#stats-cancel").addEventListener("click", closeStats);
+$("#stats-tabs").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-days]");
+  if (!b) return;
+  statsDays = Number(b.dataset.days) || 7;
+  for (const x of document.querySelectorAll("#stats-tabs [data-days]")) x.classList.toggle("on", x === b);
+  renderStats();
+});
+$("#stats-hero").addEventListener("change", () => {
+  statsKey = $("#stats-hero").value || "";
+  renderStats();
+});
+$("#stats-modal").addEventListener("click", (e) => {
+  if (e.target.id === "stats-modal") closeStats();
+});
+
 $("#creds-close").addEventListener("click", closeCreds);
 $("#creds-cancel").addEventListener("click", closeCreds);
 $("#creds-save").addEventListener("click", async () => {
@@ -694,6 +798,7 @@ document.addEventListener("keydown", (e) => {
   if (!$("#sell-modal").hidden) closeSell();
   if (!$("#auto-modal").hidden) closeAuto();
   if (!$("#creds-modal").hidden) closeCreds();
+  if (!$("#stats-modal").hidden) closeStats();
 });
 
 (async () => {

@@ -27,6 +27,7 @@
       <button class="btn ghost" id="sleep-all">หลับทั้งหมด</button>
       <button class="btn ghost" id="rest-all">พักทั้งหมด</button>
       <button class="btn ghost" id="wake-all">ปลุกทั้งหมด</button>
+      <button class="btn ghost" id="stats">สถิติ</button>
       <button class="btn ghost" id="logging">log: เปิด</button>
       <button class="btn ghost" id="logs">โฟลเดอร์ log</button>
     </div>
@@ -38,6 +39,32 @@
     <span>อ่านเฉพาะข้อความบนหน้าจอ (HUD) · ไม่ส่งคำสั่งเข้าเซิร์ฟเวอร์ · ไม่แตะไฟล์เกม</span>
     <span id="meta" class="meta"></span>
   </footer>
+
+  <div class="modal" id="stats-modal" hidden>
+    <div class="sheet" style="width:min(760px,100%)">
+      <header class="sheet-head">
+        <b>สถิติการเล่น</b>
+        <select class="sel" id="stats-hero" title="ตัวละคร"></select>
+        <span class="spacer"></span>
+        <button class="btn ghost" id="stats-close">ปิด</button>
+      </header>
+      <div class="sheet-body">
+        <div class="stats-tabs" id="stats-tabs">
+          <button class="segbtn" data-days="1">1 วัน</button>
+          <button class="segbtn on" data-days="7">7 วัน</button>
+          <button class="segbtn" data-days="30">30 วัน</button>
+        </div>
+        <div class="stats-sum" id="stats-sum"></div>
+        <div class="stats-chart" id="stats-chart"></div>
+        <div class="hint" id="stats-note"></div>
+      </div>
+      <footer class="sheet-foot">
+        <span class="note">เก็บในเครื่องนี้ ต่อวัน · เงิน/EXP อ่านจาก HUD (การขาย-ซ่อม-ซื้อมีผลกับตัวเลข)</span>
+        <span class="spacer"></span>
+        <button class="btn" id="stats-cancel">ปิด</button>
+      </footer>
+    </div>
+  </div>
 
   <div class="modal" id="creds-modal" hidden>
     <div class="sheet" style="width:min(480px,100%)">

@@ -25,6 +25,8 @@ contextBridge.exposeInMainWorld("nc", {
   credsGet: (n) => ipcRenderer.invoke("nc:creds/get", n),
   credsSet: (n, user, pass) => ipcRenderer.invoke("nc:creds/set", n, user, pass),
   credsClear: (n) => ipcRenderer.invoke("nc:creds/clear", n),
+  stats: (key, days) => ipcRenderer.invoke("nc:stats", key, days),
+  statsList: () => ipcRenderer.invoke("nc:stats/list"),
   openLogs: () => ipcRenderer.invoke("nc:logs"),
   logging: (on) => ipcRenderer.invoke("nc:logging", on),
   quit: () => ipcRenderer.invoke("nc:quit"),
