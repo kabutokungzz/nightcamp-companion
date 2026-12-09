@@ -88,6 +88,7 @@ src/
     auto-panel.css
 docs/
   screenshot.png       ภาพประกอบ README (ข้อมูลจำลองทั้งหมด)
+  auto-panel.png       หน้าตั้งค่า AUTO แบบแท็บ (ข้อมูลจำลอง)
 ```
 
 ## รัน / build
