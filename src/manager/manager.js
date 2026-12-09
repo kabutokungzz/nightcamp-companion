@@ -152,12 +152,13 @@ function followHTML(a) {
   return `<select class="sel" data-act="follow" title="โหมดซัพจะตามคนนี้ · แต่ละช่องตั้งแยกกันได้">${opts.join("")}</select>`;
 }
 
-function autoFormHTML(a) {
+function autoFormHTML(a, skills) {
   const noPack = a && a.hasPack === false
     ? `<div class="hint warn">ยังไม่มี AUTO Premium — ค่าที่ตั้งจะถูกเก็บไว้ แต่ส่วนที่ติด Premium จะยังไม่ทำงาน</div>`
     : "";
   if (window.NCAutoPanel && window.NCAutoSpec) {
-    try { return noPack + window.NCAutoPanel.render(window.NCAutoSpec, a || {}); } catch (e) { /* fall through to the built-in form */ }
+    const values = Object.assign({}, a || {}, { skills: Array.isArray(skills) ? skills : [] });
+    try { return noPack + window.NCAutoPanel.render(window.NCAutoSpec, values); } catch (e) { /* fall through to the built-in form */ }
   }
   const f = a && a.farm;
   if (!f) return `<p class="hint">อ่านค่าตั้ง AUTO ไม่ครบ (ต้องอยู่ในเกม)</p>`;
@@ -232,7 +233,8 @@ function openAuto(n) {
   autoSlot = n;
   $("#auto-slot").textContent = `ช่อง ${n}`;
   $("#auto-note").textContent = "ชุดเดียวกับหน้าตั้งค่า AUTO ของเกม";
-  $("#auto-body").innerHTML = autoFormHTML(a);
+  $("#auto-body").innerHTML = autoFormHTML(a, hero && hero.skills);
+  if (window.NCAutoPanel && window.NCAutoPanel.bind) window.NCAutoPanel.bind($("#auto-body"));
   $("#auto-modal").hidden = false;
   syncModal();
 }
@@ -996,6 +998,31 @@ $("#auto-save").addEventListener("click", async () => {
 });
 $("#auto-modal").addEventListener("click", (e) => {
   if (e.target.id === "auto-modal") closeAuto();
+});
+$("#auto-body").addEventListener("click", async (e) => {
+  const b = e.target.closest("[data-auto-act]");
+  if (!b || !autoSlot || b.disabled) return;
+  const n = autoSlot;
+  const act = b.dataset.autoAct;
+  b.disabled = true;
+  try {
+    const r = await window.nc.spot(n, act === "spot-save" ? "save" : act === "spot-clear" ? "clear" : "go");
+    const state = r && r.state ? r.state : null;
+    if (state) { S = state; render(); }
+    if (r && r.ok) {
+      toast(act === "spot-save" ? "บันทึกจุดฟาร์มนี้แล้ว" : act === "spot-clear" ? "ลบจุดฟาร์มแล้ว" : "กำลังไปจุดฟาร์ม…");
+      const slot = state && state.slots ? state.slots.find((x) => x.n === n) : null;
+      const sp = slot && slot.status && slot.status.hero && slot.status.hero.autoSet && slot.status.hero.autoSet.spot;
+      const info = document.querySelector('#auto-body [data-f="spot-info"]');
+      if (info) info.textContent = sp && sp.map ? `${sp.name || sp.map} · x ${sp.x}, y ${sp.y}` : "ยังไม่ได้บันทึกจุดฟาร์ม";
+    } else {
+      toast(act === "spot-go" ? "ไปจุดฟาร์มไม่ได้ (ยังไม่มีจุดหรือยังไม่พร้อม)" : "ทำไม่สำเร็จ · ต้องมี AUTO Premium และอยู่ในเกม");
+    }
+  } catch (e) {
+    toast("ทำไม่สำเร็จ");
+  } finally {
+    b.disabled = false;
+  }
 });
 
 $("#stats").addEventListener("click", openStats);

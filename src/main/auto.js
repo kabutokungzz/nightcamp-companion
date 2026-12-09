@@ -113,7 +113,7 @@ async function setAutoCfg(n, cfg) {
   if (typeof cfg.supLock === "string") patch.supLock = cfg.supLock.slice(0, 80);
   if (cfg.farm && typeof cfg.farm === "object") {
     const f = cfg.farm, out = {};
-    for (const k of ["boss", "loot", "rest", "flee", "retaliate", "share", "group", "skills", "skillOnly", "rise"]) if (typeof f[k] === "boolean") out[k] = f[k];
+    for (const k of ["boss", "loot", "rest", "flee", "retaliate", "share", "group", "skills", "skillOnly", "rise", "questIn", "stand", "warpOut", "frenzy", "cycleBlade"]) if (typeof f[k] === "boolean") out[k] = f[k];
     if (f.range === "map" || f.range === "near") out.range = f.range;
     if (Number.isFinite(f.radius)) out.radius = Math.max(200, Math.min(2000, Math.round(f.radius / 100) * 100));
     if (f.lootWhen === "fight" || f.lootWhen === "near") out.lootWhen = f.lootWhen;
@@ -142,7 +142,12 @@ async function setAutoCfg(n, cfg) {
     if ([0.1, 0.15, 0.2, 0.25, 0.3, 0.4].includes(l.at)) out.at = l.at;
     if (Object.keys(out).length) patch.low = out;
   }
-  if (cfg.fall && typeof cfg.fall === "object" && [0, 15, 30, 60].includes(cfg.fall.again)) patch.fall = { again: cfg.fall.again };
+  if (cfg.fall && typeof cfg.fall === "object") {
+    const f = cfg.fall, out = {};
+    if (typeof f.on === "boolean") out.on = f.on;
+    if ([0, 15, 30, 60].includes(f.again)) out.again = f.again;
+    if (Object.keys(out).length) patch.fall = out;
+  }
   if (cfg.tix && typeof cfg.tix === "object") {
     const t = cfg.tix, out = {};
     for (const k of ["exp", "job", "drop"]) if (typeof t[k] === "boolean") out[k] = t[k];
@@ -155,6 +160,53 @@ async function setAutoCfg(n, cfg) {
     if (typeof p.warp === "boolean") out.warp = p.warp;
     if (typeof p.pay === "boolean") out.pay = p.pay;
     if (Object.keys(out).length) patch.sup = out;
+  }
+  if (cfg.spot && typeof cfg.spot === "object" && typeof cfg.spot.go === "boolean") patch.spot = { go: cfg.spot.go };
+  if (cfg.stuck && typeof cfg.stuck === "object") {
+    const st = cfg.stuck, out = {};
+    if (typeof st.on === "boolean") out.on = st.on;
+    if ([2, 3, 5, 10, 15].includes(st.min)) out.min = st.min;
+    if (Object.keys(out).length) patch.stuck = out;
+  }
+  if (cfg.walkPot && typeof cfg.walkPot === "object") {
+    const w = cfg.walkPot, out = {};
+    if (typeof w.on === "boolean") out.on = w.on;
+    if ([0.3, 0.4, 0.5, 0.6, 0.7].includes(w.at)) out.at = w.at;
+    if (Object.keys(out).length) patch.walkPot = out;
+  }
+  if (cfg.hunt && typeof cfg.hunt === "object") {
+    const h = cfg.hunt, out = {};
+    if (typeof h.pull === "boolean") out.pull = h.pull;
+    if ([3, 4, 6, 8, 10].includes(h.pack)) out.pack = h.pack;
+    if (typeof h.lead === "boolean") out.lead = h.lead;
+    if (Object.keys(out).length) patch.hunt = out;
+  }
+  if (cfg.nonstop && typeof cfg.nonstop === "object") {
+    const ns = cfg.nonstop, out = {};
+    for (const k of ["lock", "empty", "stuck", "death", "ready"]) if (typeof ns[k] === "boolean") out[k] = ns[k];
+    if (Object.keys(out).length) patch.nonstop = out;
+  }
+  if (cfg.skillMode === "auto" || cfg.skillMode === "mine") patch.skillMode = cfg.skillMode;
+  if (cfg.skillGap && typeof cfg.skillGap === "object") {
+    const out = {};
+    let n = 0;
+    for (const k of Object.keys(cfg.skillGap)) {
+      if (n >= 64) break;
+      if (!/^[A-Za-z0-9_]{1,64}$/.test(k)) continue;
+      const v = Number(cfg.skillGap[k]);
+      if (!Number.isFinite(v) || v < 0 || v > 60) continue;
+      out[k] = Math.round(v * 2) / 2;
+      n++;
+    }
+    if (Object.keys(out).length) patch.skillGap = out;
+  }
+  if (cfg.loot && typeof cfg.loot === "object") {
+    const l = cfg.loot, out = {};
+    if (typeof l.on === "boolean") out.on = l.on;
+    if ([0, 5, 10, 20, 50, 100, 200, 500, 1000].includes(l.minPrice)) out.minPrice = l.minPrice;
+    if (["", "rare", "epic", "legend"].includes(l.gear)) out.gear = l.gear;
+    if (typeof l.legendOnly === "boolean") out.legendOnly = l.legendOnly;
+    if (Object.keys(out).length) patch.loot = out;
   }
   if (!Object.keys(patch).length) return true;
   try {
@@ -185,7 +237,7 @@ async function setAutoCfg(n, cfg) {
         }
         if (A.saveSet) A.saveSet();
         const AP = window.NC && NC.AutoPremium;
-        if (P.stop || P.hop || P.low || P.fall || P.tix) {
+        if (P.stop || P.hop || P.low || P.fall || P.tix || P.spot || P.stuck || P.walkPot || P.hunt || P.nonstop || P.skillMode || P.skillGap) {
           if (!AP || !AP.cfg || !AP.put) return "unsupported";
         }
         if (AP && AP.cfg && AP.put) {
@@ -196,8 +248,24 @@ async function setAutoCfg(n, cfg) {
             if (P.low) C.low = Object.assign({ on: false, at: 0.2 }, C.low, P.low);
             if (P.fall) C.fall = Object.assign({ on: true, again: 0 }, C.fall, P.fall);
             if (P.tix) C.tix = Object.assign({ exp: false, job: false, drop: false }, C.tix, P.tix);
+            if (P.spot) C.spot = Object.assign({}, C.spot, P.spot);
+            if (P.stuck) C.stuck = Object.assign({ on: false, min: 5 }, C.stuck, P.stuck);
+            if (P.walkPot) C.walkPot = Object.assign({ on: false, at: 0.5 }, C.walkPot, P.walkPot);
+            if (P.hunt) C.hunt = Object.assign({ pull: false, pack: 4, lead: false }, C.hunt, P.hunt);
+            if (P.nonstop) C.nonstop = Object.assign({ lock: false, empty: false, stuck: false, death: false, ready: false }, C.nonstop, P.nonstop);
+            if (P.skillMode) C.skillMode = P.skillMode;
+            if (P.skillGap) C.skillGap = Object.assign({}, C.skillGap, P.skillGap);
+            // the game's own page turns these on with the nonstop switch; keep the same rule
+            if (P.nonstop && P.nonstop.stuck) C.stuck = Object.assign({ on: false, min: 5 }, C.stuck, { on: true });
+            if (P.nonstop && P.nonstop.death) C.fall = Object.assign({ on: true, again: 0 }, C.fall, { on: true });
             AP.put(C);
           }
+        }
+        if (P.loot) {
+          const LF = window.NC && NC.LootFilter;
+          // the filter is the server's: without the online module there is nothing to send,
+          // and the other AUTO settings must still save
+          if (LF && LF.get && LF.set) LF.set(Object.assign({}, LF.get(), P.loot));
         }
         return "ok";
       })()`, true), 5000);
@@ -242,7 +310,7 @@ function maybeSafety(s) {
 
 // the AUTO sell round's settings (weight line, repair, potion refill, what gear may go)
 const GEAR_GROUPS = ["weapon", "hat", "top", "pants", "cape", "shield", "acc", "glasses"];
-const GEAR_VALUES = ["", "common", "rare", "epic"];
+const GEAR_VALUES = ["", "common", "rare", "epic", "legend"];
 async function setSellCfg(n, p) {
   const s = slots.get(n);
   if (!s || !s.win || s.win.isDestroyed() || !p || typeof p !== "object") return;
@@ -259,6 +327,26 @@ async function setSellCfg(n, p) {
     if ([10, 20, 30, 50].includes(Math.round(fp))) patch.fixAt = Math.round(fp) / 100;
   }
   if (typeof p.keepLuck === "boolean") patch.keepLuck = p.keepLuck;
+  if (typeof p.slots === "boolean") patch.slots = p.slots;
+  if (typeof p.store === "boolean") patch.store = p.store;
+  if (typeof p.noJob === "boolean") patch.noJob = p.noJob;
+  if ([0, 5, 10, 20, 30].includes(p.lvBelow)) patch.lvBelow = p.lvBelow;
+  if (p.rowsBy && typeof p.rowsBy === "object") {
+    const rows = {};
+    for (const g of GEAR_GROUPS) {
+      const n = Number(p.rowsBy[g]);
+      if (!Number.isFinite(n)) continue;
+      rows[g] = Math.max(g === "weapon" ? 2 : 1, Math.min(5, Math.round(n)));
+    }
+    if (Object.keys(rows).length) patch.rowsBy = rows;
+  }
+  if (p.xgrp && typeof p.xgrp === "object") {
+    const xg = {};
+    for (const g of ["opt", "polish", "rune", "card"]) {
+      if (p.xgrp[g] === "sell" || p.xgrp[g] === "") xg[g] = p.xgrp[g];
+    }
+    if (Object.keys(xg).length) patch.xgrp = xg;
+  }
   if (typeof p.matAuto === "boolean") patch.matAuto = p.matAuto;
   if ([0, 5, 10, 20, 50, 100, 200, 500, 1000].includes(p.matPrice)) patch.matPrice = p.matPrice;
   // the game turns matAuto off whenever a price line or per-material rules are set; asking for
@@ -283,8 +371,16 @@ async function setSellCfg(n, p) {
         const C = AP && AP.cfg ? AP.cfg() : null;
         if (!C || !C.sell) return "unsupported";
         const P = ${JSON.stringify(patch)};
-        for (const k in P) if (k !== "gearBy") C.sell[k] = P[k];
+        for (const k in P) if (k !== "gearBy" && k !== "rowsBy" && k !== "xgrp") C.sell[k] = P[k];
         if (P.gearBy) C.sell.gearBy = Object.assign({}, C.sell.gearBy, P.gearBy);
+        if (P.rowsBy) C.sell.rowsBy = Object.assign({}, C.sell.rowsBy, P.rowsBy);
+        if (P.xgrp) {
+          C.sell.xgrp = Object.assign({}, C.sell.xgrp);
+          for (const g in P.xgrp) {
+            if (P.xgrp[g] === "sell") C.sell.xgrp[g] = "sell";
+            else delete C.sell.xgrp[g];
+          }
+        }
         AP.put(C);
         // the game re-derives matAuto from matPrice/mats: return what it kept, not what we asked
         const A = AP.cfg ? AP.cfg() : null;
@@ -300,4 +396,33 @@ async function setSellCfg(n, p) {
   } catch (e) { warn("slot.sellcfg.failed", { slot: n, error: String(e && e.message) }); return false; }
 }
 
-module.exports = { applyMode, setDefend, maybeDefend, setAuto, setSafety, setAutoCfg, maybeSafety, setSellCfg };
+// the saved farm spot: the game's own saveSpot/goSpot, or a clear through cfg()/put().
+// Needs a live hero and the pack; nothing is invented when the page is not ready.
+async function spotAction(n, action) {
+  const s = slots.get(n);
+  if (!s || !s.win || s.win.isDestroyed()) return false;
+  if (!["save", "clear", "go"].includes(action)) return false;
+  try {
+    const r = await withTimeout(s.win.webContents.executeJavaScript(
+      `(() => {
+        const AP = window.NC && NC.AutoPremium, g = window.NC && NC.game;
+        if (!AP || !AP.cfg || !AP.put || !g || !g.player) return "noplayer";
+        if (!AP.has || !AP.has()) return "nopack";
+        if (${JSON.stringify(action)} === "save") return AP.saveSpot && AP.saveSpot(g) ? "ok" : "refused";
+        if (${JSON.stringify(action)} === "clear") {
+          const c = AP.cfg();
+          c.spot = { map: "", x: 0, y: 0, go: false };
+          AP.put(c);
+          return "ok";
+        }
+        return AP.goSpot && AP.goSpot(g, true) ? "ok" : "refused";
+      })()`, true), 5000);
+    log("slot.spot", { slot: n, action, result: r });
+    return r === "ok";
+  } catch (e) {
+    warn("slot.spot.failed", { slot: n, action, error: String(e && e.message) });
+    return false;
+  }
+}
+
+module.exports = { applyMode, setDefend, maybeDefend, setAuto, setSafety, setAutoCfg, maybeSafety, setSellCfg, spotAction };

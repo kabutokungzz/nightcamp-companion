@@ -225,8 +225,14 @@
   function sectionHTML(section, values) {
     if (!section || typeof section !== "object") return "";
     var id = section.id === undefined || section.id === null ? "" : String(section.id);
-    var rows = Array.isArray(section.rows) ? section.rows : [];
+    var rows = Array.isArray(section.rows) ? section.rows.slice() : [];
     var body = "";
+    if (section.custom === "spot") body += spotHTML(values);
+    if (section.dynamic === "skills") {
+      var dyn = skillRows(values);
+      if (dyn.length) rows = rows.concat(dyn);
+      else body += '<div class="auto-hint">ยังอ่านสกิลของตัวละครไม่ได้ — ต้องอยู่ในเกม</div>';
+    }
     for (var i = 0; i < rows.length; i++) body += rowHTML(rows[i], values);
 
     return '<section class="auto-sec' + (section.premium ? " premium" : "") + '" data-sec="' + esc(id) + '">' +
@@ -237,12 +243,88 @@
       body + "</section>";
   }
 
+  // one delay row per skill the hero has on the bar (the game keys skillGap by skill id)
+  function skillRows(values) {
+    var skills = values && Array.isArray(values.skills) ? values.skills : [];
+    var out = [];
+    var seen = {};
+    for (var i = 0; i < skills.length; i++) {
+      var s = skills[i];
+      if (!s) continue;
+      var id = s.id === undefined || s.id === null ? "" : String(s.id);
+      if (!id || !/^[A-Za-z0-9_]+$/.test(id) || seen[id]) continue;
+      seen[id] = true;
+      out.push({
+        path: "skillGap." + id,
+        label: s.name ? String(s.name) : id,
+        type: "number", min: 0, max: 60, step: 0.5,
+        hint: "วินาที · 0 = อัตโนมัติ"
+      });
+    }
+    return out;
+  }
+
+  function spotHTML(values) {
+    var sp = values && values.spot && typeof values.spot === "object" ? values.spot : {};
+    var has = !!(values && values.hasPack);
+    var name = sp.name || sp.map || "";
+    var info = sp.map
+      ? esc(name) + " · x " + esc(sp.x) + ", y " + esc(sp.y)
+      : "ยังไม่ได้บันทึกจุดฟาร์ม";
+    var off = has ? "" : " disabled";
+    return '<div class="auto-spot" data-f="spot-info">' + info + "</div>" +
+      '<div class="auto-actions">' +
+      '<button type="button" class="btn tiny" data-auto-act="spot-save"' + off + ">บันทึกจุดนี้</button>" +
+      '<button type="button" class="btn tiny ghost" data-auto-act="spot-clear"' + off + ">ลบจุด</button>" +
+      '<button type="button" class="btn tiny ghost" data-auto-act="spot-go"' + off + ">ไปจุดฟาร์มเลย</button>" +
+      "</div>" +
+      (has ? "" : '<div class="auto-hint">ต้องมี AUTO Premium จึงจะใช้จุดฟาร์มได้</div>');
+  }
+
   function render(spec, values) {
     var list = Array.isArray(spec) ? spec : [];
     var v = values && typeof values === "object" ? values : {};
-    var html = "";
-    for (var i = 0; i < list.length; i++) html += sectionHTML(list[i], v);
-    return html;
+    var tabs = Array.isArray(window.NCAutoTabs) ? window.NCAutoTabs : [];
+    if (!tabs.length) {
+      var flat = "";
+      for (var f = 0; f < list.length; f++) flat += sectionHTML(list[f], v);
+      return flat;
+    }
+    var first = tabs[0] && tabs[0].id !== undefined ? String(tabs[0].id) : "";
+    var rail = '<nav class="auto-tabs" role="tablist">';
+    var panes = "";
+    for (var t = 0; t < tabs.length; t++) {
+      var tab = tabs[t] || {};
+      var tid = tab.id === undefined || tab.id === null ? "" : String(tab.id);
+      rail += '<button type="button" class="auto-tab' + (t === 0 ? " on" : "") + '" data-tab-btn="' + esc(tid) +
+        '" role="tab" title="' + esc(tab.note || tab.title || tid) + '">' + esc(tab.title || tid) + "</button>";
+      var body = "";
+      for (var i = 0; i < list.length; i++) {
+        var sec = list[i];
+        var st = sec && sec.tab !== undefined && sec.tab !== null ? String(sec.tab) : first;
+        if (st !== tid) continue;
+        body += sectionHTML(sec, v);
+      }
+      panes += '<div class="auto-pane" data-tab="' + esc(tid) + '"' + (t === 0 ? "" : " hidden") + ">" +
+        (body || '<p class="hint">ไม่มีค่าที่ใช้ได้</p>') + "</div>";
+    }
+    rail += "</nav>";
+    return '<div class="auto-tabwrap">' + rail + '<div class="auto-panes">' + panes + "</div></div>";
+  }
+
+  // one delegated listener per rendered panel: the rail switches the visible pane
+  function bind(root) {
+    if (!root || typeof root.addEventListener !== "function" || root.__autoTabsBound) return;
+    root.__autoTabsBound = true;
+    root.addEventListener("click", function (e) {
+      var btn = e.target && e.target.closest ? e.target.closest("[data-tab-btn]") : null;
+      if (!btn) return;
+      var id = btn.getAttribute("data-tab-btn");
+      var tabs = root.querySelectorAll("[data-tab-btn]");
+      for (var i = 0; i < tabs.length; i++) tabs[i].classList.toggle("on", tabs[i] === btn);
+      var panes = root.querySelectorAll("[data-tab]");
+      for (var j = 0; j < panes.length; j++) panes[j].hidden = panes[j].getAttribute("data-tab") !== id;
+    });
   }
 
   function controlValue(el) {
@@ -329,6 +411,7 @@
 
   window.NCAutoPanel = {
     render: render,
-    read: read
+    read: read,
+    bind: bind
   };
 })();

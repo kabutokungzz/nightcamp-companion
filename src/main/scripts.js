@@ -56,7 +56,8 @@ const PROBE_JS = `(() => {
       let skills = [], pots = [], buffs = [];
       try {
         skills = NC.HudView.slots(p).map(function (s) {
-          return { k: s.k, name: s.name || "", icon: abs(s.icon), cd: s.cd | 0, cdText: s.cdText || "", lv: s.lv || "", empty: !!s.empty, ult: !!s.ult };
+          const sid = (NC.skillForKey ? NC.skillForKey(p, s.k) : "") || "";
+          return { k: s.k, id: sid, name: s.name || "", icon: abs(s.icon), cd: s.cd | 0, cdText: s.cdText || "", lv: s.lv || "", empty: !!s.empty, ult: !!s.ult };
         });
       } catch (e) { /* no skill bar */ }
       try {
@@ -104,7 +105,9 @@ const PROBE_JS = `(() => {
             sell: S ? {
               on: !!S.on, at: S.at, atCamp: !!S.atCamp, fix: !!S.fix, fixAt: S.fixAt, keepLuck: !!S.keepLuck,
               matAuto: !!S.matAuto, matPrice: S.matPrice | 0, buy: !!S.buy, red: S.red | 0, blue: S.blue | 0,
-              redSize: S.redSize || "auto", blueSize: S.blueSize || "auto", gearBy: S.gearBy || {}
+              redSize: S.redSize || "auto", blueSize: S.blueSize || "auto", gearBy: S.gearBy || {},
+              slots: !!S.slots, store: !!S.store, noJob: !!S.noJob, lvBelow: S.lvBelow | 0,
+              rowsBy: S.rowsBy || {}, xtra: S.xtra || {}, xgrp: S.xgrp || {}
             } : null,
             rules: (function () {
               const R = NC.AutoPremium && NC.AutoPremium.RULES;
@@ -118,14 +121,30 @@ const PROBE_JS = `(() => {
             farm: {
               boss: !!A.boss, loot: !!A.loot, rest: !!A.rest, flee: !!A.flee, retaliate: !!A.retaliate,
               share: !!A.share, group: !!A.group, skills: !!A.skills, skillOnly: !!A.skillOnly, rise: !!A.rise,
+              questIn: !!A.questIn, stand: !!A.stand, warpOut: !!A.warpOut, frenzy: !!A.frenzy, cycleBlade: !!A.cycleBlade,
               range: A.range === "near" ? "near" : "map", radius: A.radius | 0, lootWhen: A.lootWhen === "near" ? "near" : "fight",
               hpPot: Number(A.hpPot) || 0, spPot: Number(A.spPot) || 0
             },
             stop: C && C.stop ? { on: !!C.stop.on, mode: C.stop.mode === "at" ? "at" : "after", hours: C.stop.hours, at: C.stop.at, end: C.stop.end === "here" ? "here" : "camp" } : null,
             hop: C && C.hop ? { on: !!C.hop.on, n: C.hop.n } : null,
             low: C && C.low ? { on: !!C.low.on, at: C.low.at } : null,
-            fall: C && C.fall ? { again: C.fall.again } : null,
+            fall: C && C.fall ? { on: !!C.fall.on, again: C.fall.again } : null,
             tix: C && C.tix ? { exp: !!C.tix.exp, job: !!C.tix.job, drop: !!C.tix.drop } : null,
+            spot: C && C.spot ? {
+              map: C.spot.map || "", x: C.spot.x | 0, y: C.spot.y | 0, go: !!C.spot.go,
+              name: (C.spot.map && NC.MAPS && NC.MAPS[C.spot.map] && NC.MAPS[C.spot.map].name) || C.spot.map || ""
+            } : null,
+            stuck: C && C.stuck ? { on: !!C.stuck.on, min: C.stuck.min } : null,
+            walkPot: C && C.walkPot ? { on: !!C.walkPot.on, at: C.walkPot.at } : null,
+            hunt: C && C.hunt ? { pull: !!C.hunt.pull, pack: C.hunt.pack, lead: !!C.hunt.lead } : null,
+            nonstop: C && C.nonstop ? {
+              lock: !!C.nonstop.lock, empty: !!C.nonstop.empty, stuck: !!C.nonstop.stuck,
+              death: !!C.nonstop.death, ready: !!C.nonstop.ready
+            } : null,
+            skillMode: C && C.skillMode === "mine" ? "mine" : "auto",
+            skillGap: C && C.skillGap ? C.skillGap : {},
+            skillOrder: C && Array.isArray(C.skillOrder) ? C.skillOrder : [],
+            loot: (function () { try { const LF = NC.LootFilter; return LF && LF.get ? LF.get() : null; } catch (e) { return null; } })(),
             sup: { dist: A.supDist || "mid", heal: Number(A.supHeal) || 0.7, warp: A.supWarp !== false, pay: !!A.supPay }
           };
         }
