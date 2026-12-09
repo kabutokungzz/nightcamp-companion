@@ -1265,9 +1265,8 @@ if (!gotLock) {
 
     createManager();
 
-    const wantOpen = [];
-    for (let n = 1; n <= MAX_SLOTS; n++) if (slotState(n).open && !slotState(n).asleep) wantOpen.push(n);
-    if (process.env.NC_FIXTURE !== "1") for (const n of wantOpen) createSlot(n);
+    // v0.7.3: the app starts with the manager only; no game screen opens by itself.
+    // The cards show "ปิดอยู่" and the owner opens them (or กด เปิดทั้งหมด) when ready.
 
     pollTimer = setInterval(() => { for (const s of slots.values()) probeSlot(s); }, POLL_MS);
 
