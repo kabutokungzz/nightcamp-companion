@@ -344,7 +344,7 @@ function chipsHTML(h, memMB) {
 function sigOf(slot) {
   const st = slot.status || {};
   const a = st.hero && st.hero.autoSet;
-  return [slot.open, slot.parked, slot.mobile, slot.asleep, slot.safety, st.kind, st.account, st.hero && st.hero.name, st.hero && st.hero.lv,
+  return [slot.open, slot.parked, slot.mobile, slot.asleep, slot.safety, slot.defend, st.kind, st.account, st.hero && st.hero.name, st.hero && st.hero.lv,
     st.hero && st.hero.auto, st.online, st.badgeBad, st.badge, st.map, st.error, st.psave, st.mobileOn, st.gfx,
     a ? [a.mode, a.supFight, a.supLock, (a.party || []).map((p) => p.key).join(","), a.on, a.fix, a.fixAt, a.buy, a.red, a.blue, a.at].join(":") : ""].join("|");
 }
@@ -385,7 +385,7 @@ function bodyHTML(slot) {
       <div class="kv"><span>แผนที่</span><b>${esc(st.map || "—")}</b></div>
       <div class="rowline"><span class="hud-label">ภาพ</span><div class="seg">${segHTML(st.gfx)}</div><span class="spacer"></span><button class="btn tiny ghost" data-act="creds" title="จำ/ดูบัญชีของช่องนี้">บัญชี…</button><button class="btn tiny ghost" data-act="logout" title="ออกจากระบบของช่องนี้ เพื่อสลับบัญชี">ลืมบัญชี</button></div>
       <div class="rowline"><span class="hud-label">AUTO</span><span class="note">${esc(autoSummary(hero.autoSet))}</span><span class="spacer"></span><button class="btn tiny ${hero.auto ? "on" : ""}" data-act="auto" data-on="${hero.auto ? 1 : 0}" title="เปิด/ปิดออโต้ฟาร์ม (เหมือนกด Z)">AUTO: ${hero.auto ? "เปิด" : "ปิด"}</button><button class="btn tiny ${slot.safety ? "on" : ""}" data-act="safety" data-on="${slot.safety ? 1 : 0}" title="HP ≤40% หรือ SP ≤20% ให้ดื่มยาให้เอง (ตัวซัพเดินตามแล้วไม่ดื่มยา)">ยา: ${slot.safety ? "เปิด" : "ปิด"}</button><button class="btn tiny ghost" data-act="autocfg" title="ตั้งค่า AUTO ทั้งชุดจากหน้านี้ (ฟาร์ม/ยา/หยุด/ซัพ)">AUTO…</button><button class="btn tiny ghost" data-act="sell" title="ตั้งค่าขายของ/ซื้อยา/ซ่อม จากหน้านี้">ขาย/ซื้อ</button><button class="btn tiny ghost" data-act="autoset" title="เปิดหน้าตั้งค่า AUTO ของเกม: ซ่อมที่เมือง ขายของ เติมยา">ในเกม</button></div>
-      ${hero.autoSet ? `<div class="rowline"><span class="hud-label">โหมด</span>${autoModeHTML(hero.autoSet)}<span class="spacer"></span>${followHTML(hero.autoSet)}<button class="btn tiny ghost safe" data-act="safesup" title="ตั้งซัพให้ปลอดภัย: มีแพ็ก = วาร์ปตามเพื่อน · ไม่มีแพ็ก = ไม่เดินข้ามแมพ + เปิดยาฉุกเฉิน">ซัพปลอดภัย</button></div>` : ""}
+      ${hero.autoSet ? `<div class="rowline"><span class="hud-label">โหมด</span>${autoModeHTML(hero.autoSet)}<span class="spacer"></span>${followHTML(hero.autoSet)}<button class="btn tiny ${slot.defend ? "on" : ""}" data-act="defend" data-on="${slot.defend ? 1 : 0}" title="เพื่อนอยู่คนละแมพ → สลับเป็นโฟม์ฟาร์มให้ตีป้องกันตัว แล้วกลับเป็นซัพเมื่อเพื่อนกลับ">กันตัว: ${slot.defend ? "เปิด" : "ปิด"}</button><button class="btn tiny ghost safe" data-act="safesup" title="ตั้งซัพให้ปลอดภัย: มีแพ็ก = วาร์ปตามเพื่อน · ไม่มีแพ็ก = ไม่เดินข้ามแมพ + เปิดยาฉุกเฉิน + กันตัว">ซัพปลอดภัย</button></div>` : ""}
       <div class="bars">
         ${bar("hp", hero.hpPct, `${fmt(hero.hp)} / ${fmt(hero.maxHp)}`)}
         ${bar("sp", hero.spPct, `${fmt(hero.sp)} / ${fmt(hero.maxSp)}`)}
@@ -530,8 +530,9 @@ document.addEventListener("click", async (e) => {
     const pay = !!(a && a.hasPack);
     btn.disabled = true;
     try {
-      const r1 = await nc.autocfg(n, { sup: { warp: pay, pay: pay, dist: "close" } });
+      const r1 = await nc.autocfg(n, { sup: { warp: pay, pay: pay, dist: "close" }, farm: { radius: 300 } });
       const r2 = await nc.safety(n, true);
+      await nc.defend(n, true);
       const state = (r2 && r2.state) || (r1 && r1.state);
       if (state) { S = state; render(); }
       toast(r1 && r1.ok
@@ -547,6 +548,7 @@ document.addEventListener("click", async (e) => {
   else if (act === "creds") openCreds(n);
   else if (act === "auto") apply(nc.auto(n, btn.dataset.on !== "1"));
   else if (act === "safety") apply(nc.safety(n, btn.dataset.on !== "1"));
+  else if (act === "defend") apply(nc.defend(n, btn.dataset.on !== "1"));
   else if (act === "automode") {
     const m = btn.dataset.mode;
     apply(nc.autocfg(n, m === "farm" ? { mode: "farm" } : { mode: "support", supFight: m === "sf" }));

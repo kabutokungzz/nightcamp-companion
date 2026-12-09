@@ -18,6 +18,7 @@ contextBridge.exposeInMainWorld("nc", {
   autoset: (n) => ipcRenderer.invoke("nc:slot/autoset", n),
   auto: (n, on) => ipcRenderer.invoke("nc:slot/auto", n, on),
   safety: (n, on) => ipcRenderer.invoke("nc:slot/safety", n, on),
+  defend: (n, on) => ipcRenderer.invoke("nc:slot/defend", n, on),
   autocfg: (n, cfg) => ipcRenderer.invoke("nc:slot/autocfg", n, cfg),
   sellcfg: (n, p) => ipcRenderer.invoke("nc:slot/sellcfg", n, p),
   trim: (n) => ipcRenderer.invoke("nc:slot/trim", n),

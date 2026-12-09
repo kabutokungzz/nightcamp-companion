@@ -198,7 +198,16 @@ const PROBE_JS = `(() => {
             const pn = NC.PartyNet;
             if (pn && pn.others) {
               const lead = pn.roster && pn.roster() ? pn.roster().lead : null;
-              for (const k of pn.others()) party.push({ key: String(k), name: (pn.nameOf ? pn.nameOf(k) : String(k)) || String(k), leader: lead === k });
+              for (const k of pn.others()) {
+                const w = pn.where ? pn.where(k) : null;
+                party.push({
+                  key: String(k),
+                  name: (pn.nameOf ? pn.nameOf(k) : String(k)) || String(k),
+                  leader: lead === k,
+                  map: (w && w.map) || "",
+                  here: !!(w && w.map && g && w.map === g.mapId)
+                });
+              }
             }
           } catch (e) { /* no party */ }
           autoSet = {
@@ -265,6 +274,7 @@ const PROBE_JS = `(() => {
   try {
     const mid = g && (typeof g.mapId === "string" ? g.mapId : (g.mapId && g.mapId.id) || (typeof g.map === "string" ? g.map : ""));
     if (mid) out.map = (NC.MAPS && NC.MAPS[mid] && NC.MAPS[mid].name) || mid;
+    out.mapId = mid || "";
   } catch (e) { /* ignore */ }
   return out;
 })()`;
@@ -282,7 +292,7 @@ function deriveStatus(r) {
   if (!r) return { kind: "loading" };
   if (r.hero && !r.hero.error) {
     return {
-      kind: "game", account: r.account, hero: r.hero, map: r.map || "",
+      kind: "game", account: r.account, hero: r.hero, map: r.map || "", mapId: r.mapId || "",
       net: r.net, online: r.online, badge: r.badge, badgeBad: r.badgeBad, href: r.href,
       mobileOn: r.mobileOn, psave: r.psave, gfx: r.gfx,
     };
@@ -290,7 +300,7 @@ function deriveStatus(r) {
   if (r.login) return { kind: "login", account: r.account, href: r.href };
   if (r.lobby) return { kind: "lobby", account: r.account, href: r.href };
   if (r.intro) return { kind: "intro", account: r.account, href: r.href };
-  if (r.inHud && r.online) return { kind: "game", account: r.account, href: r.href, net: r.net, online: r.online, badge: r.badge, badgeBad: r.badgeBad, mobileOn: r.mobileOn, psave: r.psave, gfx: r.gfx };
+  if (r.inHud && r.online) return { kind: "game", account: r.account, href: r.href, mapId: r.mapId || "", net: r.net, online: r.online, badge: r.badge, badgeBad: r.badgeBad, mobileOn: r.mobileOn, psave: r.psave, gfx: r.gfx };
   return { kind: "loading", account: r.account, href: r.href };
 }
 
@@ -316,6 +326,7 @@ async function probeSlot(s) {
     if ((s.probeGen || 0) !== gen) return; // the page navigated while this read was in flight
     setStatus(s, deriveStatus(r));
     maybeSafety(s);
+    maybeDefend(s);
     s.probeBackoff = 0;
     // a slow answer slows the polling of that screen only; a fast one keeps the 2 s tick
     s.nextAt = Date.now() - t0 > 1500 ? Date.now() + 6000 : 0;
@@ -777,6 +788,62 @@ async function openAutoSet(n) {
 
 // ---- the AUTO switch and the emergency drink (the support mode's own potion step
 // only runs while the friend stands still; on a follow/warp walk it never drinks) ----
+// "กันตัว": while the followed friend is on another map, the support switches to farm
+// mode so it fights back instead of standing still; it returns to support when the
+// friend is back on its map. Only a support slot, only when the owner turned it on.
+async function applyMode(n, mode) {
+  const s = slots.get(n);
+  if (!s || !s.win || s.win.isDestroyed()) return false;
+  try {
+    const r = await withTimeout(s.win.webContents.executeJavaScript(
+      `(() => {
+        const A = window.NC && NC.Auto, S = A && A.set;
+        if (!S) return "unsupported";
+        S.mode = ${JSON.stringify(mode)};
+        if (A.saveSet) A.saveSet();
+        return S.mode;
+      })()`, true), 4000);
+    log("slot.defend.mode", { slot: n, mode, result: r });
+    return r === mode;
+  } catch (e) {
+    warn("slot.defend.failed", { slot: n, error: String(e && e.message) });
+    return false;
+  }
+}
+
+function setDefend(n, on) {
+  const st = slotState(n);
+  st.defend = !!on;
+  saveState();
+  log("slot.defend", { slot: n, on: !!on });
+  if (!on && st.defendOn) { st.defendOn = false; applyMode(n, "support"); }
+  broadcast();
+}
+
+function maybeDefend(s) {
+  const st = slotState(s.n);
+  const h = s.status && s.status.hero;
+  const a = h && h.autoSet;
+  // a mode the owner picked by hand wins over our temporary switch
+  if (st.defendOn && a && a.mode !== "farm") st.defendOn = false;
+  if (!st.defend || !a || s.status.kind !== "game" || a.mode !== "support") return;
+  if (st.defendBusy) return;
+  const party = a.party || [];
+  if (!party.length) return;
+  const target = (a.supLock && party.find((p) => p.key === a.supLock)) || party.find((p) => p.leader) || null;
+  if (!target || !target.map) return;
+  const away = target.map !== (s.status.mapId || "");
+  if (away === !!st.defendOn) return;
+  st.defendBusy = true;
+  const mode = away ? "farm" : "support";
+  applyMode(s.n, mode).then((ok) => {
+    if (!ok) return;
+    st.defendOn = away;
+    saveState();
+    log("slot.defend.switch", { slot: s.n, mode: mode, friend: target.name, map: target.map });
+  }).finally(() => { st.defendBusy = false; });
+}
+
 function setLogging(on) {
   const next = !!on;
   if (!next && state.logging) log("log.off", {});
@@ -1061,6 +1128,8 @@ function snapshot() {
       mobile: !!st.mobile,
       asleep: !!st.asleep,
       safety: !!st.safety,
+      defend: !!st.defend,
+      defendOn: !!st.defendOn,
       savedUser: (credsCache[n] && credsCache[n].user) || "",
       memMB: (pid && mem.get(pid)) || 0,
       status: (s && s.status) || { kind: st.asleep ? "asleep" : "closed" },
@@ -1227,6 +1296,7 @@ if (!gotLock) {
     ipcMain.handle("nc:slot/autoset", async (_e, n) => { if (validSlot(n)) await openAutoSet(n); return snapshot(); });
     ipcMain.handle("nc:slot/auto", async (_e, n, on) => { if (validSlot(n)) await setAuto(n, !!on); return snapshot(); });
     ipcMain.handle("nc:slot/safety", (_e, n, on) => { if (validSlot(n)) setSafety(n, !!on); return snapshot(); });
+    ipcMain.handle("nc:slot/defend", (_e, n, on) => { if (validSlot(n)) setDefend(n, !!on); return snapshot(); });
     ipcMain.handle("nc:slot/autocfg", async (_e, n, cfg) => {
       let ok = false;
       if (validSlot(n) && cfg && typeof cfg === "object") ok = await setAutoCfg(n, cfg);
