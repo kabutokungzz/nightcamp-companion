@@ -893,6 +893,7 @@ function setDefend(n, on) {
   const st = slotState(n);
   st.defend = !!on;
   st.defendPaused = false;
+  if (on) st.pendingSupport = false; // turning it back on cancels a queued restore
   saveState();
   log("slot.defend", { slot: n, on: !!on });
   if (!on && st.defendOn) {
@@ -909,10 +910,10 @@ function maybeDefend(s) {
   const st = slotState(s.n);
   const h = s.status && s.status.hero;
   const a = h && h.autoSet;
-  if (!st.defend || !a || s.status.kind !== "game" || !s.status.online) {
-    if (st.defendOn && !st.defendBusy) st.defendOn = false;
-    return;
-  }
+  // the owner turned it off: drop our memory, nothing else
+  if (!st.defend) { if (st.defendOn) { st.defendOn = false; saveState(); } return; }
+  // a transient drop (reconnecting/syncing/channel) must NOT clear the switch: keep it for the next tick
+  if (!a || s.status.kind !== "game" || !s.status.online) return;
   const party = a.party || [];
   if (!party.length) return;
   const target = (a.supLock && party.find((p) => p.key === a.supLock)) || party.find((p) => p.leader) || null;
