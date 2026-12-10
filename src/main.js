@@ -39,6 +39,30 @@ const credsCache = store.creds; // stable object: loadCreds fills it, never repl
 setFocusSlot(focusSlot);
 
 let pollTimer = null;
+let idleTimer = null;
+let idleReleased = false;
+
+// Windows starts its screen-off timer from the last input; the game's wake lock would
+// otherwise hold the display on forever. After two idle minutes, release it; when the
+// owner comes back, ask for it again (unless the manager is minimised or a screen is parked).
+function startIdleWatch() {
+  if (idleTimer) return;
+  idleTimer = setInterval(() => {
+    try {
+      const idle = powerMonitor.getSystemIdleTime();
+      const win = getManagerWin();
+      const hidden = !!(win && !win.isDestroyed() && (win.isMinimized() || !win.isVisible()));
+      if (idle >= 120 && !idleReleased) {
+        idleReleased = true;
+        releaseAllScreenAwake();
+        log("screenawake.idle", { idle });
+      } else if (idle < 30 && idleReleased) {
+        idleReleased = false;
+        if (!hidden) restoreAllScreenAwake();
+      }
+    } catch { /* powerMonitor unavailable: the manual button still works */ }
+  }, 15000);
+}
 
 const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) {
@@ -73,6 +97,7 @@ if (!gotLock) {
     // v0.7.3: the app starts with the manager only; no game screen opens by itself.
     // The cards show "ปิดอยู่" and the owner opens them (or กด เปิดทั้งหมด) when ready.
     pollTimer = setInterval(() => { for (const s of slots.values()) probeSlot(s); }, POLL_MS);
+    startIdleWatch();
 
     if (process.env.NC_SMOKE) {
       const wait = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -88,6 +113,8 @@ if (!gotLock) {
     store.quitLogged = true;
     if (pollTimer) clearInterval(pollTimer);
     pollTimer = null;
+    if (idleTimer) clearInterval(idleTimer);
+    idleTimer = null;
     for (let n = 1; n <= MAX_SLOTS; n++) {
       const s = slots.get(n);
       store.slotState(n).open = !!(s && s.win && !s.win.isDestroyed());

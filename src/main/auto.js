@@ -427,6 +427,10 @@ function releaseAllScreenAwake() {
 
 function restoreAllScreenAwake() {
   for (const s of slots.values()) {
+    // a parked/power-saved screen was released on purpose; a return to the manager must not
+    // switch the display back on for it
+    if (s && s.parked) continue;
+    if (s && s.status && s.status.psave) continue;
     if (s && s.win && !s.win.isDestroyed() && s.status && s.status.hero && s.status.hero.auto) {
       setScreenAwake(s.n, true).catch(() => { /* not in a page */ });
     }
