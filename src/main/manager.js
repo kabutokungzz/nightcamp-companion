@@ -10,6 +10,7 @@ const { state, saveState } = store;
 const { log, logErr } = require("./log");
 const { snapshot, setManagerWin } = require("./snapshot");
 const { fitBounds } = require("./util");
+const { releaseAllScreenAwake, restoreAllScreenAwake } = require("./auto");
 
 let managerWin = null;
 
@@ -64,6 +65,10 @@ function createManager() {
   const saveBounds = () => { const r = managerWin.getNormalBounds(); state.manager = { x: r.x, y: r.y, w: r.width, h: r.height }; saveState(); };
   managerWin.on("move", saveBounds);
   managerWin.on("resize", saveBounds);
+  // folded (minimised) or locked: let the display sleep; the game keeps farming. Restored:
+  // ask for it again only for a slot whose AUTO is still on.
+  managerWin.on("minimize", () => { try { releaseAllScreenAwake(); } catch { /* ignore */ } });
+  managerWin.on("restore", () => { try { restoreAllScreenAwake(); } catch { /* ignore */ } });
   managerWin.on("close", () => { if (!store.quitting) { store.quitting = true; app.quit(); } });
   managerWin.on("closed", () => { managerWin = null; setManagerWin(null); });
   setManagerWin(managerWin);

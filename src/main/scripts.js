@@ -149,6 +149,8 @@ const PROBE_JS = `(() => {
           };
         }
       } catch (e) { /* the hero still shows */ }
+      let wake = null;
+      try { const W = NC.ScreenAwake; if (W && W.getState) wake = W.getState(); } catch (e) { /* older client */ }
       out.hero = {
         name: h.name, job: h.job, lv: h.lv, jobLv: h.jobLv,
         hp: h.hp, maxHp: h.maxHp, sp: h.sp, maxSp: h.maxSp,
@@ -157,6 +159,7 @@ const PROBE_JS = `(() => {
         jxpText: h.jxpText, coins: h.coins,
         coinsNum: Number(p.coins) || 0,
         auto: !!(NC.Auto && NC.Auto.on),
+        wake: wake ? { active: !!wake.active, status: String(wake.status || ""), message: String(wake.message || "") } : null,
         dead: !!(p.dead > 0),
         sit: !!p.sit,
         ch: (NC.Online && ((NC.Online.snap && NC.Online.snap.channelId) || NC.Online.channelId)) || "",

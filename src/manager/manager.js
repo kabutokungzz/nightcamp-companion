@@ -553,6 +553,10 @@ function chipsHTML(h, memMB) {
     }
   }
   if (h.ch) out.push(`<span class="chip">CH ${esc(h.ch)}${h.rtt != null ? " · " + h.rtt + "ms" : ""}</span>`);
+  if (h.wake && h.wake.active) {
+    out.push(`<span class="chip warn" title="${esc(h.wake.message || "เกมถือจอค้างไว้")}">จอค้าง</span>`);
+    out.push(`<button class="chip btn-chip" data-act="wakeoff" title="ปล่อยให้หน้าจอดับตาม Windows · AUTO ยังฟาร์มต่อ">ปล่อยจอ</button>`);
+  }
   if (h.coins) out.push(`<span class="chip">เหรียญ ${esc(h.coins)}</span>`);
   if (h.dead) out.push(`<span class="chip bad">ตาย · รอฟื้น</span>`);
   else if (h.sit) out.push(`<span class="chip">นั่งพัก</span>`);
@@ -877,6 +881,7 @@ document.addEventListener("click", async (e) => {
     const want = btn.dataset.on !== "1";
     apply(nc.mobile(n, want), `มือถือ: ${want ? "เปิด" : "ปิด"}`);
   }
+  else if (act === "wakeoff") apply(nc.screenAwake(n, false), "ปล่อยจอแล้ว · หน้าจอดับได้ตาม Windows");
 });
 
 $("#open-all").addEventListener("click", async () => {

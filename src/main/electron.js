@@ -10,6 +10,7 @@ module.exports = {
   ipcMain: el.ipcMain,
   Menu: el.Menu,
   screen: el.screen,
+  powerMonitor: el.powerMonitor,
   session: el.session,
   safeStorage: el.safeStorage,
   Notification: global.__NCNotification || el.Notification,

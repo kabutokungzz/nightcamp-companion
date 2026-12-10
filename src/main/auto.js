@@ -396,6 +396,44 @@ async function setSellCfg(n, p) {
   } catch (e) { warn("slot.sellcfg.failed", { slot: n, error: String(e && e.message) }); return false; }
 }
 
+// the game's own Screen Wake Lock: AUTO asks for it while farming, so the display never
+// sleeps. This releases the game's reason without stopping AUTO (the screen may sleep);
+// the probe shows the real state, and the manager can release/restore it.
+async function setScreenAwake(n, on) {
+  const s = slots.get(n);
+  if (!s || !s.win || s.win.isDestroyed()) return false;
+  try {
+    const r = await withTimeout(s.win.webContents.executeJavaScript(
+      `(() => {
+        const W = window.NC && NC.ScreenAwake;
+        if (!W || !W.setReason) return "unsupported";
+        W.setReason("auto-farm", ${on ? "true" : "false"});
+        return "ok";
+      })()`, true), 3000);
+    log("slot.screenawake", { slot: n, on: !!on, result: r });
+    return r === "ok";
+  } catch (e) {
+    warn("slot.screenawake.failed", { slot: n, on: !!on, error: String(e && e.message) });
+    return false;
+  }
+}
+
+function releaseAllScreenAwake() {
+  for (const s of slots.values()) {
+    if (s && s.win && !s.win.isDestroyed()) setScreenAwake(s.n, false).catch(() => { /* closing */ });
+  }
+  log("screenawake.release_all", {});
+}
+
+function restoreAllScreenAwake() {
+  for (const s of slots.values()) {
+    if (s && s.win && !s.win.isDestroyed() && s.status && s.status.hero && s.status.hero.auto) {
+      setScreenAwake(s.n, true).catch(() => { /* not in a page */ });
+    }
+  }
+  log("screenawake.restore_all", {});
+}
+
 // the saved farm spot: the game's own saveSpot/goSpot, or a clear through cfg()/put().
 // Needs a live hero and the pack; nothing is invented when the page is not ready.
 async function spotAction(n, action) {
@@ -425,4 +463,4 @@ async function spotAction(n, action) {
   }
 }
 
-module.exports = { applyMode, setDefend, maybeDefend, setAuto, setSafety, setAutoCfg, maybeSafety, setSellCfg, spotAction };
+module.exports = { applyMode, setDefend, maybeDefend, setAuto, setSafety, setAutoCfg, maybeSafety, setSellCfg, spotAction, setScreenAwake, releaseAllScreenAwake, restoreAllScreenAwake };

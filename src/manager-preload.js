@@ -22,6 +22,7 @@ contextBridge.exposeInMainWorld("nc", {
   defend: (n, on) => ipcRenderer.invoke("nc:slot/defend", n, on),
   autocfg: (n, cfg) => ipcRenderer.invoke("nc:slot/autocfg", n, cfg),
   spot: (n, action) => ipcRenderer.invoke("nc:slot/spot", n, action),
+  screenAwake: (n, on) => ipcRenderer.invoke("nc:slot/screen-awake", n, on),
   sellcfg: (n, p) => ipcRenderer.invoke("nc:slot/sellcfg", n, p),
   trim: (n) => ipcRenderer.invoke("nc:slot/trim", n),
   credsGet: (n) => ipcRenderer.invoke("nc:creds/get", n),

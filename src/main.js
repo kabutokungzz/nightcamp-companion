@@ -15,7 +15,7 @@
 //    (DPAPI) — never a hidden channel, never a bypass
 //  - every action and every state change goes to companion-<day>.log + .jsonl
 
-const { app, Menu } = require("./main/electron");
+const { app, Menu, powerMonitor } = require("./main/electron");
 const { GAME_URL, MAX_SLOTS, POLL_MS, logDir } = require("./main/env");
 const store = require("./main/store");
 const { state, slots, validSlot, loadState, flushState, loadCreds } = store;
@@ -31,6 +31,7 @@ const windowsApi = require("./main/windows");
 const { focusSlot, sleepSlot, wakeSlot, setMobile, parkSlot } = windowsApi;
 const { createManager } = require("./main/manager");
 const { registerIpc } = require("./main/ipc");
+const { releaseAllScreenAwake, restoreAllScreenAwake } = require("./main/auto");
 
 const credsCache = store.creds; // stable object: loadCreds fills it, never replaces it
 
@@ -62,6 +63,13 @@ if (!gotLock) {
     registerIpc();
     createManager();
 
+    // a locked screen is the owner leaving: release the game's wake lock; on unlock,
+    // ask again only where AUTO is still on
+    try {
+      powerMonitor.on("lock-screen", () => releaseAllScreenAwake());
+      powerMonitor.on("unlock-screen", () => restoreAllScreenAwake());
+    } catch { /* older Windows: minimising the manager still releases */ }
+
     // v0.7.3: the app starts with the manager only; no game screen opens by itself.
     // The cards show "ปิดอยู่" and the owner opens them (or กด เปิดทั้งหมด) when ready.
     pollTimer = setInterval(() => { for (const s of slots.values()) probeSlot(s); }, POLL_MS);
@@ -84,6 +92,7 @@ if (!gotLock) {
       const s = slots.get(n);
       store.slotState(n).open = !!(s && s.win && !s.win.isDestroyed());
     }
+    releaseAllScreenAwake();
     flushState();
     flushStats();
     log("app.quit", {});

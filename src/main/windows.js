@@ -11,7 +11,7 @@ const store = require("./store");
 const { slots, slotState, saveState } = store;
 const { log, warn, logErr } = require("./log");
 const { broadcast } = require("./snapshot");
-const { applyMode } = require("./auto");
+const { applyMode, setScreenAwake } = require("./auto");
 const { fitBounds, allowNavigation, withTimeout } = require("./util");
 const { SNAP_JS } = require("./scripts");
 
@@ -171,11 +171,13 @@ function parkSlot(n, on) {
   if (on) {
     s.parked = true;
     s.win.hide();
+    setScreenAwake(n, false); // a hidden screen must not keep the display awake
     log("slot.park", { slot: n });
   } else {
     s.parked = false;
     s.win.show();
     s.win.focus();
+    if (s.status && s.status.hero && s.status.hero.auto) setScreenAwake(n, true);
     log("slot.wake", { slot: n });
   }
   broadcast();
@@ -353,6 +355,7 @@ async function setPowerSave(n, on) {
         saveState();
       }
       log("slot.psave", { slot: n, on: true, prefBefore: pref, entered: entered });
+      if (entered) setScreenAwake(n, false); // the game's black screen must not hold the display on
       broadcast();
       return { ok: entered, result: entered };
     }
@@ -373,6 +376,7 @@ async function setPowerSave(n, on) {
     }
     // the real result: the game left the black screen, not just "the call did not throw"
     const ok = !!(r && r.exited && !r.on && restored);
+    if (ok && s.status && s.status.hero && s.status.hero.auto) setScreenAwake(n, true);
     log("slot.psave", { slot: n, on: false, prefBack: backPref || "", restored: restored, result: r });
     broadcast();
     return { ok: ok };
