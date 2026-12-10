@@ -570,7 +570,7 @@ function sigOf(slot) {
     st.hero && st.hero.name, st.hero && st.hero.lv, st.hero && st.hero.job,
     st.hero && st.hero.auto, st.online, st.badgeBad, st.badge, st.map, st.error, st.psave, st.mobileOn, st.gfx,
     a ? [a.mode, a.supFight, a.supLock, (a.party || []).map((p) => p.key).join(","), a.on, a.fix, a.fixAt, a.buy, a.red, a.blue, a.at,
-      a.supportJob, a.hasPack, a.sup ? [a.sup.dist, a.sup.warp, a.sup.pay, a.sup.heal].join(":") : ""].join(":") : ""].join("|");
+      a.supportJob, a.hasPack, a.farm ? a.farm.boss : "", a.sup ? [a.sup.dist, a.sup.warp, a.sup.pay, a.sup.heal].join(":") : ""].join(":") : ""].join("|");
 }
 
 function bodyHTML(slot) {
@@ -612,7 +612,7 @@ function bodyHTML(slot) {
       <div class="kv"><span>บัญชี</span><b>${esc(st.account || "—")}</b></div>
       <div class="kv"><span>แผนที่</span><b>${esc(st.map || "—")}</b></div>
       <div class="rowline"><span class="hud-label">ภาพ</span><div class="seg">${segHTML(st.gfx)}</div><span class="spacer"></span><button class="btn tiny ghost" data-act="creds" title="จำ/ดูบัญชีของช่องนี้">บัญชี…</button><button class="btn tiny ghost" data-act="logout" title="ออกจากระบบของช่องนี้ เพื่อสลับบัญชี">ลืมบัญชี</button></div>
-      <div class="rowline"><span class="hud-label">AUTO</span><span class="note">${esc(autoSummary(hero.autoSet))}</span><span class="spacer"></span><button class="btn tiny ${hero.auto ? "on" : ""}" data-act="auto" data-on="${hero.auto ? 1 : 0}" title="เปิด/ปิดออโต้ฟาร์ม (เหมือนกด Z)">AUTO: ${hero.auto ? "เปิด" : "ปิด"}</button><button class="btn tiny ${slot.safety ? "on" : ""}" data-act="safety" data-on="${slot.safety ? 1 : 0}" title="HP ≤40% หรือ SP ≤20% ให้ดื่มยาให้เอง (ตัวซัพเดินตามแล้วไม่ดื่มยา)">ยา: ${slot.safety ? "เปิด" : "ปิด"}</button><button class="btn tiny ghost" data-act="autocfg" title="ตั้งค่า AUTO ทั้งชุดจากหน้านี้ (ฟาร์ม/ยา/หยุด/ซัพ)">AUTO…</button><button class="btn tiny ghost" data-act="sell" title="ตั้งค่าขายของ/ซื้อยา/ซ่อม จากหน้านี้">ขาย/ซื้อ</button><button class="btn tiny ghost" data-act="autoset" title="เปิดหน้าตั้งค่า AUTO ของเกม: ซ่อมที่เมือง ขายของ เติมยา">ในเกม</button></div>
+      <div class="rowline"><span class="hud-label">AUTO</span><span class="note">${esc(autoSummary(hero.autoSet))}</span><span class="spacer"></span><button class="btn tiny ${hero.auto ? "on" : ""}" data-act="auto" data-on="${hero.auto ? 1 : 0}" title="เปิด/ปิดออโต้ฟาร์ม (เหมือนกด Z)">AUTO: ${hero.auto ? "เปิด" : "ปิด"}</button><button class="btn tiny ${slot.safety ? "on" : ""}" data-act="safety" data-on="${slot.safety ? 1 : 0}" title="HP ≤40% หรือ SP ≤20% ให้ดื่มยาให้เอง (ตัวซัพเดินตามแล้วไม่ดื่มยา)">ยา: ${slot.safety ? "เปิด" : "ปิด"}</button><button class="btn tiny ${a && a.farm && a.farm.boss ? "on" : ""}" data-act="boss" data-on="${a && a.farm && a.farm.boss ? 1 : 0}" title="โฟกัสตีบอสก่อน (ค่าของเกม: 'ตีบอสด้วย') — มอนที่กำลังตีเราจะมาก่อนตามระบบเกม">บอส: ${a && a.farm && a.farm.boss ? "เปิด" : "ปิด"}</button><button class="btn tiny ghost" data-act="autocfg" title="ตั้งค่า AUTO ทั้งชุดจากหน้านี้ (ฟาร์ม/ยา/หยุด/ซัพ)">AUTO…</button><button class="btn tiny ghost" data-act="sell" title="ตั้งค่าขายของ/ซื้อยา/ซ่อม จากหน้านี้">ขาย/ซื้อ</button><button class="btn tiny ghost" data-act="autoset" title="เปิดหน้าตั้งค่า AUTO ของเกม: ซ่อมที่เมือง ขายของ เติมยา">ในเกม</button></div>
       ${hero.autoSet ? `<div class="rowline"><span class="hud-label">โหมด</span>${autoModeHTML(hero.autoSet)}<span class="spacer"></span>${followHTML(hero.autoSet)}<button class="btn tiny ${slot.defend ? "on" : ""}" data-act="defend" data-on="${slot.defend ? 1 : 0}" title="เพื่อนอยู่คนละแมพ → สลับเป็นโฟม์ฟาร์มให้ตีป้องกันตัว แล้วกลับเป็นซัพเมื่อเพื่อนกลับ">กันตัว: ${slot.defend ? "เปิด" : "ปิด"}</button><button class="btn tiny ghost safe ${safeOn ? "on" : ""}" data-act="safesup" title="ตั้งซัพให้ปลอดภัย: มีแพ็ก = วาร์ปตามเพื่อน · ไม่มีแพ็ก = ไม่เดินข้ามแมพ + เปิดยาฉุกเฉิน + กันตัว&#10;ตอนนี้: ${esc(supSummary(hero.autoSet))}">ซัพปลอดภัย${safeOn ? " ✓" : ""}</button></div>` : ""}
       <div class="bars">
         ${bar("hp", hero.hpPct, `${fmt(hero.hp)} / ${fmt(hero.maxHp)}`)}
@@ -840,6 +840,10 @@ document.addEventListener("click", async (e) => {
   else if (act === "auto") {
     const want = btn.dataset.on !== "1";
     apply(nc.auto(n, want), `AUTO: ${want ? "เปิด" : "ปิด"}`);
+  }
+  else if (act === "boss") {
+    const want = btn.dataset.on !== "1";
+    apply(nc.autocfg(n, { farm: { boss: want } }), want ? "ตีบอส: เปิด — AUTO จะโฟกัสบอสก่อน" : "ตีบอส: ปิด");
   }
   else if (act === "safety") {
     const want = btn.dataset.on !== "1";
