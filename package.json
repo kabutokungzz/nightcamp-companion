@@ -5,6 +5,15 @@
   "private": true,
   "author": "kabut",
   "description": "Independent 2-screen companion for the Night Camp web game: separate sessions per account, a login/status monitor, mobile layout per screen and a park (hide) mode. Reads only what the player can already see.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/kabutokungzz/nightcamp-companion.git"
+  },
+  "bugs": {
+    "url": "https://github.com/kabutokungzz/nightcamp-companion/issues"
+  },
+  "homepage": "https://github.com/kabutokungzz/nightcamp-companion#readme",
   "main": "src/main.js",
   "scripts": {
     "start": "electron .",

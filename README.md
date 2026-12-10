@@ -1,5 +1,7 @@
 # Night Camp Monitor
 
+[![check](https://github.com/kabutokungzz/nightcamp-companion/actions/workflows/check.yml/badge.svg)](https://github.com/kabutokungzz/nightcamp-companion/actions/workflows/check.yml)
+
 <p align="center"><img src="docs/screenshot.png" width="900" alt="หน้า Manager — ข้อมูลจำลอง"></p>
 <p align="center"><sub>ภาพจำลองจากหน้าจอจริง — ชื่อ/บัญชี/ตัวเลขทั้งหมดเป็นข้อมูลสมมติ</sub></p>
 
@@ -85,7 +87,7 @@ src/
     index.html
     manager.js         หน้า Manager: การ์ดสถานะ, สถิติ, ตั้งค่า AUTO/ขาย
     style.css
-    auto-spec.js       นิยามหน้าตั้งค่า AUTO 11 แท็บ (ครบตามเกม + ซัพพอร์ต)
+    auto-spec.js       นิยามหน้าตั้งค่า AUTO 12 แท็บ (ครบตามเกม + ซัพพอร์ต + อาชีพเสริม)
     auto-panel.js      สร้าง/อ่านฟอร์ม AUTO จาก spec, แท็บ, ดีเลย์สกิล, ปุ่มจุดฟาร์ม
     auto-panel.css
 docs/
@@ -115,3 +117,16 @@ npm run dist      # dist\Night Camp Monitor 0.12.0.exe (portable)
 - `exports\*.csv` — ไฟล์ที่ได้จากปุ่ม `ดาวน์โหลด CSV` ในหน้าสถิติ
 - `creds.json` — บัญชีที่จำไว้ (รหัสผ่านเข้ารหัส DPAPI)
 - `sleep\slotN.json` — สถานะตอนกดหลับ
+
+## ร่วมพัฒนา
+
+โปรเจกต์นี้เปิดให้ช่วยพัฒนาครับ — ดูวิธีที่ [CONTRIBUTING.md](CONTRIBUTING.md)
+
+- Fork repo → สร้าง branch → เปิด Pull Request มาที่ `master`
+- เจ้าของ repo เป็นคนรีวิวและ merge เอง
+- `master` ต้องผ่าน PR + CI check (`node --check` ทุกไฟล์)
+- ฟีเจอร์ที่ปลดล็อก/ข้ามแพ็ก แคป หรือบอทเล่นแทนทั้งระบบ ไม่อยู่ในขอบเขต
+
+## License
+
+[MIT](LICENSE) © 2026 kabutokungzz

@@ -1,0 +1,27 @@
+name: เสนอฟีเจอร์
+description: เสนอสิ่งที่น่าจะมีใน Night Camp Monitor
+title: "[feature] "
+body:
+  - type: textarea
+    id: idea
+    attributes:
+      label: อยากได้อะไร
+      description: อธิบายฟีเจอร์และปัญหาที่มันแก้
+    validations:
+      required: true
+  - type: textarea
+    id: scope
+    attributes:
+      label: เกี่ยวกับเกมอย่างไร
+      description: ใช้ระบบ/คำสั่งของเกมอะไร และผู้เล่นยังเป็นคนสั่งหรือไม่
+    validations:
+      required: true
+  - type: checkboxes
+    id: rules
+    attributes:
+      label: ขอบเขต
+      options:
+        - label: ฟีเจอร์นี้ไม่ปลดล็อก/ข้ามแพ็ก แคป หรือข้อจำกัดของเกม
+          required: true
+        - label: ไม่ใช่บอทที่เล่นแทนทั้งระบบ
+          required: true

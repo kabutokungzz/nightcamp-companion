@@ -1,0 +1,36 @@
+name: แจ้งบั๊ก
+description: รายงานสิ่งที่ทำงานผิดปกติ
+title: "[bug] "
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: เกิดอะไรขึ้น
+      description: อธิบายอาการที่เห็น และสิ่งที่ควรจะเป็น
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: วิธีทำซ้ำ
+      placeholder: |
+        1. เปิดช่อง...
+        2. กด...
+        3. เห็น...
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: เวอร์ชัน
+      description: จากแถบล่างของ Manager หรือชื่อไฟล์ exe
+      placeholder: "0.12.0"
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: log / ภาพหน้าจอ
+      description: เปิด log ในแอปแล้วแนบ `companion-*.log` หรือภาพ (อย่าแนบรหัสผ่าน/อีเมลจริง)
+    validations:
+      required: false
