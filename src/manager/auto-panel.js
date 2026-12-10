@@ -227,6 +227,7 @@
     var id = section.id === undefined || section.id === null ? "" : String(section.id);
     var rows = Array.isArray(section.rows) ? section.rows.slice() : [];
     var body = "";
+    if (section.custom === "life") body += lifeHTML(values);
     if (section.custom === "spot") body += spotHTML(values);
     if (section.dynamic === "skills") {
       var dyn = skillRows(values);
@@ -264,8 +265,29 @@
     return out;
   }
 
-  function spotHTML(values) {
-    var sp = values && values.spot && typeof values.spot === "object" ? values.spot : {};
+  function lifeHTML(values) {
+    var life = values && values.life;
+    if (!life) return '<div class="auto-hint">ต้องอยู่ในเกมจึงอ่านสถานะอาชีพเสริมได้</div>';
+    var q = life.quest || null;
+    var running = !!(q && q.life);
+    var status = running
+      ? "กำลังทำ: " + esc((q.life.skillName ? q.life.skillName + " · " : "") + (q.life.name || "")) +
+        (q.life.n > 0 ? " · " + esc(q.life.got) + "/" + esc(q.life.n) : (q.life.got ? " · " + esc(q.life.got) : ""))
+      : (q && q.on ? "AUTO เควสกำลังทำงาน" : "ปิดอยู่");
+    var skills = Array.isArray(life.skills) ? life.skills : [];
+    var lv = skills.length
+      ? skills.map(function (s) { return '<span class="chip">' + esc(s.name) + " Lv " + esc(s.lv) + "</span>"; }).join("")
+      : '<span class="auto-hint">ยังอ่านเลเวลไม่ได้</span>';
+    var note = q && q.note ? '<div class="auto-hint">' + esc(q.note) + "</div>" : "";
+    return '<div class="auto-spot" data-f="life-info">' + status + "</div>" + note +
+      '<div class="auto-actions">' +
+      '<button type="button" class="btn tiny" data-auto-act="life-open">เปิดหน้าอาชีพเสริม (H)</button>' +
+      '<button type="button" class="btn tiny ghost" data-auto-act="life-stop"' + (q && q.on ? "" : " disabled") + ">หยุด AUTO อาชีพเสริม</button>" +
+      "</div>" +
+      '<div class="auto-actions" style="margin-top:6px">' + lv + "</div>";
+  }
+
+  function spotHTML(values) {    var sp = values && values.spot && typeof values.spot === "object" ? values.spot : {};
     var has = !!(values && values.hasPack);
     var name = sp.name || sp.map || "";
     var info = sp.map

@@ -46,6 +46,7 @@ window.NCAutoTabs = [
   { id: "skill", title: "สกิล" },
   { id: "spot", title: "จุดฟาร์ม" },
   { id: "smart", title: "ขั้นสูง" },
+  { id: "life", title: "อาชีพเสริม" },
   { id: "time", title: "เวลา/ช่อง" },
 ];
 
@@ -245,6 +246,14 @@ window.NCAutoSpec = [
       { path: "nonstop.death", label: "Death Breaker: ตัดวงจรตายซ้ำ", type: "bool" },
       { path: "nonstop.ready", label: "เตรียมตัวก่อนกลับจุดฟาร์ม", type: "bool" },
     ],
+  },
+
+  // ---------------------------------------------------------------- อาชีพเสริม (ของเกม)
+  {
+    tab: "life", id: "life", title: "AUTO อาชีพเสริม (ของเกม)", premium: true,
+    note: "ระบบของเกมสำหรับเป้าเควส · จำกัดตามแพ็ก/เซิร์ฟเวอร์ · ไม่ใช่บอทใหม่",
+    custom: "life",
+    rows: [],
   },
 
   // ---------------------------------------------------------------- เวลา / ช่อง

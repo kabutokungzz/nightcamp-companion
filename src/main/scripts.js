@@ -145,6 +145,25 @@ const PROBE_JS = `(() => {
             skillGap: C && C.skillGap ? C.skillGap : {},
             skillOrder: C && Array.isArray(C.skillOrder) ? C.skillOrder : [],
             loot: (function () { try { const LF = NC.LootFilter; return LF && LF.get ? LF.get() : null; } catch (e) { return null; } })(),
+            life: (function () {
+              try {
+                const L = NC.Life, QA = NC.QuestAuto, pl = p;
+                const skills = [];
+                if (L && L.SKILLS && pl) for (const k of Object.keys(L.SKILLS)) {
+                  const S = L.SKILLS[k] || {};
+                  skills.push({ k: k, name: S.name || k, lv: L.lvOf ? (L.lvOf(pl, k) | 0) : 0 });
+                }
+                const q = QA ? {
+                  on: !!QA.on,
+                  note: String(QA.note || ""),
+                  life: QA.life ? {
+                    skill: QA.life.skill || "", skillName: QA.life.skillName || "",
+                    name: QA.life.name || "", got: Number(QA.life.got) || 0, n: Number(QA.life.n) || 0
+                  } : null
+                } : null;
+                return { quest: q, skills: skills };
+              } catch (e) { return null; }
+            })(),
             sup: { dist: A.supDist || "mid", heal: Number(A.supHeal) || 0.7, warp: A.supWarp !== false, pay: !!A.supPay }
           };
         }

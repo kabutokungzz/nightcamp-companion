@@ -467,4 +467,33 @@ async function spotAction(n, action) {
   }
 }
 
-module.exports = { applyMode, setDefend, maybeDefend, setAuto, setSafety, setAutoCfg, maybeSafety, setSellCfg, spotAction, setScreenAwake, releaseAllScreenAwake, restoreAllScreenAwake };
+// the game's own AUTO อาชีพเสริม (NC.QuestAuto): status is read by the probe; here the
+// manager may open the official life book or stop the round. It never starts a round of its
+// own: the game/servers decide what life work is allowed (pack, quest goal, daily limit).
+async function lifeAction(n, action) {
+  const s = slots.get(n);
+  if (!s || !s.win || s.win.isDestroyed()) return false;
+  if (action !== "open" && action !== "stop") return false;
+  try {
+    const r = await withTimeout(s.win.webContents.executeJavaScript(
+      `(() => {
+        const NC = window.NC || {};
+        if (${JSON.stringify(action)} === "open") {
+          if (NC.HUD && NC.HUD.panel) { NC.HUD.panel("life", true); return "ok"; }
+          if (NC.SQ && NC.SQ.open) { NC.SQ.open("life"); return "ok"; }
+          return "unsupported";
+        }
+        const QA = NC.QuestAuto;
+        if (!QA || !QA.stop) return "unsupported";
+        QA.stop("companion");
+        return "ok";
+      })()`, true), 4000);
+    log("slot.life", { slot: n, action, result: r });
+    return r === "ok";
+  } catch (e) {
+    warn("slot.life.failed", { slot: n, action, error: String(e && e.message) });
+    return false;
+  }
+}
+
+module.exports = { applyMode, setDefend, maybeDefend, setAuto, setSafety, setAutoCfg, maybeSafety, setSellCfg, spotAction, setScreenAwake, releaseAllScreenAwake, restoreAllScreenAwake, lifeAction };

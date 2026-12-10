@@ -14,7 +14,7 @@ const {
   createSlot, focusSlot, parkSlot, reloadSlot, closeSlot, sleepSlot, wakeSlot,
   setMobile, setPowerSave, setGfx, logoutSlot, openAutoSet, trimSlot,
 } = require("./windows");
-const { setAuto, setSafety, setDefend, setAutoCfg, setSellCfg, spotAction, setScreenAwake } = require("./auto");
+const { setAuto, setSafety, setDefend, setAutoCfg, setSellCfg, spotAction, setScreenAwake, lifeAction } = require("./auto");
 const { autoLogin } = require("./autologin");
 const { refreshStatus } = require("./probe");
 
@@ -105,6 +105,12 @@ function registerIpc() {
       ok = await setScreenAwake(n, !!on);
       if (ok) await refreshStatus(n);
     }
+    return { ok, state: snapshot() };
+  });
+  ipcMain.handle("nc:slot/life", async (_e, n, action) => {
+    let ok = false;
+    if (validSlot(n)) ok = await lifeAction(n, String(action || ""));
+    if (ok) await refreshStatus(n);
     return { ok, state: snapshot() };
   });
   ipcMain.handle("nc:slot/sellcfg", async (_e, n, p) => {

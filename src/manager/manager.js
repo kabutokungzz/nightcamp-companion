@@ -1009,19 +1009,32 @@ $("#auto-body").addEventListener("click", async (e) => {
   if (!b || !autoSlot || b.disabled) return;
   const n = autoSlot;
   const act = b.dataset.autoAct;
+  const isSpot = act.indexOf("spot-") === 0;
   b.disabled = true;
   try {
-    const r = await window.nc.spot(n, act === "spot-save" ? "save" : act === "spot-clear" ? "clear" : "go");
+    const r = isSpot
+      ? await window.nc.spot(n, act === "spot-save" ? "save" : act === "spot-clear" ? "clear" : "go")
+      : await window.nc.life(n, act === "life-open" ? "open" : "stop");
     const state = r && r.state ? r.state : null;
     if (state) { S = state; render(); }
     if (r && r.ok) {
+      if (!isSpot) {
+        toast(act === "life-open" ? "เปิดหน้าอาชีพเสริมแล้ว" : "หยุด AUTO อาชีพเสริมแล้ว");
+        if (act === "life-stop") {
+          const info = document.querySelector('#auto-body [data-f="life-info"]');
+          if (info) info.textContent = "ปิดอยู่";
+        }
+        return;
+      }
       toast(act === "spot-save" ? "บันทึกจุดฟาร์มนี้แล้ว" : act === "spot-clear" ? "ลบจุดฟาร์มแล้ว" : "กำลังไปจุดฟาร์ม…");
       const slot = state && state.slots ? state.slots.find((x) => x.n === n) : null;
       const sp = slot && slot.status && slot.status.hero && slot.status.hero.autoSet && slot.status.hero.autoSet.spot;
       const info = document.querySelector('#auto-body [data-f="spot-info"]');
       if (info) info.textContent = sp && sp.map ? `${sp.name || sp.map} · x ${sp.x}, y ${sp.y}` : "ยังไม่ได้บันทึกจุดฟาร์ม";
     } else {
-      toast(act === "spot-go" ? "ไปจุดฟาร์มไม่ได้ (ยังไม่มีจุดหรือยังไม่พร้อม)" : "ทำไม่สำเร็จ · ต้องมี AUTO Premium และอยู่ในเกม");
+      toast(isSpot
+        ? (act === "spot-go" ? "ไปจุดฟาร์มไม่ได้ (ยังไม่มีจุดหรือยังไม่พร้อม)" : "ทำไม่สำเร็จ · ต้องมี AUTO Premium และอยู่ในเกม")
+        : "ทำไม่สำเร็จ · ต้องอยู่ในเกม");
     }
   } catch (e) {
     toast("ทำไม่สำเร็จ");
