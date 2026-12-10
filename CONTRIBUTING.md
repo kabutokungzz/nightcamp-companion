@@ -34,6 +34,10 @@
    ```bash
    git ls-files '*.js' | while read f; do node --check "$f"; done
    ```
+   Windows PowerShell:
+   ```powershell
+   git ls-files '*.js' | ForEach-Object { node --check $_ }
+   ```
 5. Commit แล้ว push ไปที่ fork ของคุณ
 6. เปิด Pull Request มาที่ `kabutokungzz/nightcamp-companion:master`
    - อธิบายว่าเปลี่ยนอะไร เพราะอะไร และทดสอบอย่างไร
