@@ -608,12 +608,13 @@ function bodyHTML(slot) {
     const a = hero.autoSet;
     // the safe-support preset counts as "took" only when every part is what it promises
     const safeOn = !!(a && a.sup) && a.sup.dist === "close" && !!a.sup.warp === !!a.hasPack && !!slot.safety && !!slot.defend;
+    const supBossOn = !!(a && a.mode === "support" && a.supFight && a.farm && a.farm.boss);
     return `<div class="who"><b>${esc(hero.name)}</b><span>Lv ${esc(hero.lv)} · ${esc(hero.job)}</span></div>
       <div class="kv"><span>บัญชี</span><b>${esc(st.account || "—")}</b></div>
       <div class="kv"><span>แผนที่</span><b>${esc(st.map || "—")}</b></div>
       <div class="rowline"><span class="hud-label">ภาพ</span><div class="seg">${segHTML(st.gfx)}</div><span class="spacer"></span><button class="btn tiny ghost" data-act="creds" title="จำ/ดูบัญชีของช่องนี้">บัญชี…</button><button class="btn tiny ghost" data-act="logout" title="ออกจากระบบของช่องนี้ เพื่อสลับบัญชี">ลืมบัญชี</button></div>
       <div class="rowline"><span class="hud-label">AUTO</span><span class="note">${esc(autoSummary(hero.autoSet))}</span><span class="spacer"></span><button class="btn tiny ${hero.auto ? "on" : ""}" data-act="auto" data-on="${hero.auto ? 1 : 0}" title="เปิด/ปิดออโต้ฟาร์ม (เหมือนกด Z)">AUTO: ${hero.auto ? "เปิด" : "ปิด"}</button><button class="btn tiny ${slot.safety ? "on" : ""}" data-act="safety" data-on="${slot.safety ? 1 : 0}" title="HP ≤40% หรือ SP ≤20% ให้ดื่มยาให้เอง (ตัวซัพเดินตามแล้วไม่ดื่มยา)">ยา: ${slot.safety ? "เปิด" : "ปิด"}</button><button class="btn tiny ${a && a.farm && a.farm.boss ? "on" : ""}" data-act="boss" data-on="${a && a.farm && a.farm.boss ? 1 : 0}" title="โฟกัสตีบอสก่อน (ค่าของเกม: 'ตีบอสด้วย') — มอนที่กำลังตีเราจะมาก่อนตามระบบเกม">บอส: ${a && a.farm && a.farm.boss ? "เปิด" : "ปิด"}</button><button class="btn tiny ghost" data-act="autocfg" title="ตั้งค่า AUTO ทั้งชุดจากหน้านี้ (ฟาร์ม/ยา/หยุด/ซัพ)">AUTO…</button><button class="btn tiny ghost" data-act="sell" title="ตั้งค่าขายของ/ซื้อยา/ซ่อม จากหน้านี้">ขาย/ซื้อ</button><button class="btn tiny ghost" data-act="autoset" title="เปิดหน้าตั้งค่า AUTO ของเกม: ซ่อมที่เมือง ขายของ เติมยา">ในเกม</button></div>
-      ${hero.autoSet ? `<div class="rowline"><span class="hud-label">โหมด</span>${autoModeHTML(hero.autoSet)}<span class="spacer"></span>${followHTML(hero.autoSet)}<button class="btn tiny ${slot.defend ? "on" : ""}" data-act="defend" data-on="${slot.defend ? 1 : 0}" title="เพื่อนอยู่คนละแมพ → สลับเป็นโฟม์ฟาร์มให้ตีป้องกันตัว แล้วกลับเป็นซัพเมื่อเพื่อนกลับ">กันตัว: ${slot.defend ? "เปิด" : "ปิด"}</button><button class="btn tiny ghost safe ${safeOn ? "on" : ""}" data-act="safesup" title="ตั้งซัพให้ปลอดภัย: มีแพ็ก = วาร์ปตามเพื่อน · ไม่มีแพ็ก = ไม่เดินข้ามแมพ + เปิดยาฉุกเฉิน + กันตัว&#10;ตอนนี้: ${esc(supSummary(hero.autoSet))}">ซัพปลอดภัย${safeOn ? " ✓" : ""}</button></div>` : ""}
+      ${hero.autoSet ? `<div class="rowline"><span class="hud-label">โหมด</span>${autoModeHTML(hero.autoSet)}<span class="spacer"></span>${followHTML(hero.autoSet)}<button class="btn tiny ${slot.defend ? "on" : ""}" data-act="defend" data-on="${slot.defend ? 1 : 0}" title="เพื่อนอยู่คนละแมพ → สลับเป็นโฟม์ฟาร์มให้ตีป้องกันตัว แล้วกลับเป็นซัพเมื่อเพื่อนกลับ">กันตัว: ${slot.defend ? "เปิด" : "ปิด"}</button><button class="btn tiny ghost safe ${safeOn ? "on" : ""}" data-act="safesup" title="ตั้งซัพให้ปลอดภัย: มีแพ็ก = วาร์ปตามเพื่อน · ไม่มีแพ็ก = ไม่เดินข้ามแมพ + เปิดยาฉุกเฉิน + กันตัว&#10;ตอนนี้: ${esc(supSummary(hero.autoSet))}">ซัพปลอดภัย${safeOn ? " ✓" : ""}</button><button class="btn tiny ghost ${supBossOn ? "on" : ""}" data-act="supboss" title="ตั้งให้ช่วยรุมบอส: โหมดซัพ+ช่วยตี และเปิด 'ตีบอสด้วย' — บอสในระยะเพื่อนจะถูกโฟกัส">ซัพ+บอส</button></div>` : ""}
       <div class="bars">
         ${bar("hp", hero.hpPct, `${fmt(hero.hp)} / ${fmt(hero.maxHp)}`)}
         ${bar("sp", hero.spPct, `${fmt(hero.sp)} / ${fmt(hero.maxSp)}`)}
@@ -834,6 +835,13 @@ document.addEventListener("click", async (e) => {
     } finally {
       btn.disabled = false;
     }
+  }
+  else if (act === "supboss") {
+    const slot0 = S && S.slots.find((x) => x.n === n);
+    const a0 = slot0 && slot0.status && slot0.status.hero && slot0.status.hero.autoSet;
+    const supJob = !!(a0 && a0.supportJob);
+    apply(nc.autocfg(n, supJob ? { mode: "support", supFight: true, farm: { boss: true } } : { farm: { boss: true } }),
+      supJob ? "ซัพ+บอส ✓ โหมดซัพ+ช่วยตี · เปิดตีบอส" : "เปิดตีบอสให้แล้ว · ตัวนี้ไม่ใช่สายซัพ");
   }
   else if (act === "trim") apply(nc.trim(n), `บีบแรมช่อง ${n} แล้ว`);
   else if (act === "creds") openCreds(n);
