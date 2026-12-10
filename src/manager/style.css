@@ -60,6 +60,7 @@ body { display: grid; grid-template-rows: auto 1fr auto; height: 100%; min-heigh
 .btn.danger:hover { border-color: #8b3a3a; background: rgba(248, 113, 113, .12); color: #fecaca; }
 .btn.on { border-color: #6d5bd0; background: rgba(167, 139, 250, .2); }
 .btn.ghost { background: transparent; }
+.btn.ghost.on { background: rgba(167, 139, 250, .2); }
 
 .slots {
   display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px;

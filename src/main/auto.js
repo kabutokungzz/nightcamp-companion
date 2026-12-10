@@ -50,6 +50,8 @@ function maybeDefend(s) {
   const a = h && h.autoSet;
   // the owner turned it off: drop our memory, nothing else
   if (!st.defend) { if (st.defendOn) { st.defendOn = false; saveState(); } return; }
+  // nothing plays when the game's AUTO is off: no mode switching behind a manual session
+  if (!h || !h.auto) return;
   // a transient drop (reconnecting/syncing/channel) must NOT clear the switch: keep it for the next tick
   if (!a || s.status.kind !== "game" || !s.status.online) return;
   const party = a.party || [];
@@ -280,6 +282,8 @@ function maybeSafety(s) {
   if (!s.win || s.win.isDestroyed() || s.win.webContents.isDestroyed()) return;
   const h = s.status && s.status.hero;
   if (!h || s.status.kind !== "game" || !s.status.online || h.dead || h.sit) return;
+  // the emergency drink belongs to AUTO; with AUTO off a manual session is not touched
+  if (!h.auto) return;
   const now = Date.now();
   if (now - (s.lastDrink || 0) < 2600) return;
   if (now - (s.lastTry || 0) < 1800) return;

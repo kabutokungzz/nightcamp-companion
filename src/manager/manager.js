@@ -62,8 +62,16 @@ function autoSummary(a) {
 
 // what the support settings really are, read from the game (NC.Auto.set) — the card shows
 // this line so "ซัพปลอดภัย" has something visible to prove it took
-function supSummary(a) {
-  const s = a && a.sup;
+function autoModeName(a) {
+  if (!a) return "";
+  if (a.mode === "support") {
+    if (a.supFight) return a.farm && a.farm.boss ? "ซัพช่วยบอส" : "ซัพ+ตี";
+    return "ซัพ";
+  }
+  return a.farm && a.farm.boss ? "ฟาร์ม+บอส" : "ฟาร์ม";
+}
+
+function supSummary(a) {  const s = a && a.sup;
   if (!s) return "—";
   const dist = { close: "ชิด", mid: "ใกล้ 250", far: "เว้น 380" }[s.dist] || s.dist;
   const heal = Math.round((Number(s.heal) || 0.7) * 100);
@@ -661,6 +669,7 @@ function cardHTML(slot) {
       <span class="badge ${hb.c}" data-f="head">${esc(hb.t)}</span>
       ${asleep ? `<span class="badge">ไม่กินแรม</span>` : ""}
       ${parked}
+      ${st.hero && st.hero.auto && autoModeName(st.hero.autoSet) ? `<span class="badge good">${esc(autoModeName(st.hero.autoSet))}</span>` : ""}
       <span class="spacer"></span>
       <button class="btn ghost ${slot.mobile ? "on" : ""}" data-act="mobile" data-on="${slot.mobile ? 1 : 0}" ${asleep ? "disabled" : ""} title="สลับ HUD มือถือของเกม (ตั้งค่าเดียวกับ ESC > ตั้งค่า > ปุ่มแบบมือถือ)">มือถือ: ${slot.mobile ? "เปิด" : "ปิด"}</button>
     </header>
